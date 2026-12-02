@@ -1,0 +1,18 @@
+/*
+ * Tailwind v4 WITHOUT preflight: the original page's CSS (legacy.css) defines the
+ * base look, and preflight would reset it (img display, headings, etc.).
+ * Tailwind utilities are used for new React UI (e.g. the reminder guide modal).
+ * legacy.css lives in the base layer, so Tailwind utilities can override it in new UI.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import './legacy.css' layer(base);
+
+@theme {
+  --color-app-bg: var(--bg);
+  --color-app-tx: var(--tx);
+  --color-app-mut: var(--mut);
+  --color-app-ac: var(--ac);
+  --color-app-bd: var(--bd);
+}

@@ -1,0 +1,83 @@
+# Study Dice Tree – 開発ルール
+
+iOS向け学習アプリ。元は単一HTML（`study-dice-tree.html`、**バックアップとして保持・編集しない**）で、
+Vite + React + TypeScript + Tailwind CSS + Capacitor へ移植したもの。
+
+- アプリID: `com.personal.studydicetree` / アプリ名: `Study Dice Tree`
+- 保存データ: `localStorage` のキー `sdt`（状態）と `sdf`（当日発火済みリマインダー）。**キー名とデータ形式は元HTMLと互換を保つこと**（既存ユーザーのデータが消えるため）。
+
+## プロジェクト構成
+
+```
+index.html                     Viteのエントリ（フォント読み込み・#root）
+src/main.tsx                   Reactの起動（StrictModeは使わない：エンジンを二重マウントしないため）
+src/App.tsx                    エンジンのマウント先 + Reactモーダル
+src/legacy/engine.ts           元HTMLの<script>を型付きTSに移植した本体（全タブの描画・ロジック）
+src/legacy/types.ts            保存データ(AppState)などの型
+src/legacy/data.ts             問題データ・定数（元HTMLからそのまま）
+src/legacy/claude.d.ts         claude.ai上でのみ存在する `claude` ランタイムの型（アプリでは undefined）
+src/native/timerNotifications.ts  タイマー終了のローカル通知（iOS）/ Web通知+音のフォールバック
+src/native/reminders.ts        iOSリマインダー連携（ショートカット StudyDiceAddReminder のURL起動）
+src/components/ReminderGuideModal.tsx  ショートカット作成手順のガイド（React + Tailwind）
+src/styles/legacy.css          元HTMLのCSSをそのままコピー（見た目の基準）
+src/styles/index.css           Tailwind（preflightなし）+ legacy.css を base レイヤーで読み込み
+tests/smoke.test.ts            jsdomで全タブ描画・主要操作を確認するスモークテスト
+capacitor.config.ts            Capacitor設定
+ios/                           Xcodeプロジェクト（Swift Package Manager）。`npx cap add ios` で生成済み
+.github/workflows/ios-build.yml  手動実行で未署名 .ipa をビルド
+```
+
+### エンジンの仕組み（重要）
+- 各タブは HTML 文字列で描画され、ボタンは `onclick="go('home')"` のようなインライン属性で動く。
+  そのため `engine.ts` の `exposeOn()` が関数と状態（`S` `D` `Z` `W` `tab`）を `window` に公開している。
+  **インラインから呼ぶ関数を追加したら必ず `exposeOn()` の一覧に追加する。** 追加漏れはスモークテストで
+  `ReferenceError` として検出される（テスト対象の操作がある場合）。
+- 文字列に埋め込むユーザー入力は必ず `esc()` を通す（XSS対策）。
+- アプリ版で追加した箇所には `// [app]` コメントを付けている。
+- 新しいUIはReactコンポーネント（`src/components/`）+ Tailwindで作り、エンジンとは
+  `window` の CustomEvent（例: `REMINDER_GUIDE_EVENT`）で連携する。
+- 段階的にタブをReactへ置き換える場合は、1タブずつ・保存データ互換を保ったまま行う。
+
+### ネイティブ機能
+- **タイマー通知**: 集中（ポモドーロ/時間指定）の開始とサイコロ（時間モード）の開始で
+  `scheduleTimer()` により終了時刻のローカル通知を予約。一時停止・スキップ・リセット・終了・中止で
+  `cancelTimer()`。処理はキューで直列化しているので、連打しても古い通知が残らない。
+  Web（Windowsでの確認）では setTimeout + Web Notification + アプリ内アラーム音で代替。
+- **リマインダー連携**: `shortcuts://run-shortcut?name=StudyDiceAddReminder&input=text&text=...` を開く。
+  初回タップ時はガイドモーダルを表示（`S.rg` で既読管理）。iPhone以外のブラウザではテキストをコピー。
+
+## 起動方法
+
+```bash
+npm install          # 初回のみ
+npm run dev          # Windowsのブラウザで確認（http://localhost:5173）
+npm run verify       # 型チェック + テスト + 本番ビルド（変更後は必ず実行）
+npm run cap:sync     # dist を iOS プロジェクトへ反映（ビルド後）
+npm run ios:open     # Mac のみ：Xcode で開く
+```
+
+iPhone用 .ipa は GitHub の Actions タブ →「iOS Build (unsigned IPA)」→「Run workflow」で作成し、
+Artifacts からダウンロードする（未署名のため、AltStore / Sideloadly 等で自分の Apple ID で署名して入れる）。
+
+## コーディング規約
+
+- TypeScript `strict`。`any` は AI 応答JSONの検証箇所のみ（コメント付き）。新規コードでは使わない。
+- 未使用の変数・引数を残さない（`noUnusedLocals` / `noUnusedParameters`）。
+- 新しいUIは React 関数コンポーネント + Tailwind ユーティリティ。色は CSS 変数由来の
+  `app-bg / app-tx / app-mut / app-ac / app-bd` を使い、ダークモードに追従させる。
+- `legacy.css` の既存ルールは見た目の基準なので安易に変えない。Tailwind の preflight は有効にしない。
+- ネイティブ API は必ず `src/native/` 経由で呼び、`Capacitor.isNativePlatform()` で分岐して
+  Web でもエラーにならないフォールバックを用意する。
+- 日本語UI。文言は元アプリのトーン（です・ます、簡潔）に合わせる。
+- `ios/App/App/public` と `capacitor.config.json` は生成物（`cap sync` で再生成）なので手で編集しない。
+
+## 変更時の自動ビルド検証ルール（必須）
+
+コードを変更したら、完了報告の前に **必ず** 次を実行し、すべて成功するまで修正を繰り返す:
+
+1. `npm run verify`（`tsc --noEmit` → `vitest run` → `vite build`）
+2. ネイティブ設定・プラグイン・`capacitor.config.ts` を変えた場合は `npx cap sync ios` も実行
+3. 新しいタブ・操作・インライン関数を追加したら `tests/smoke.test.ts` にテストを追加
+4. 失敗を残したまま「完了」と報告しない。実行できなかった検証（例: Windowsでは xcodebuild 不可）は明記する
+
+依存パッケージを追加したら `package-lock.json` も更新・コミットする（CI は `npm ci` を使うため）。

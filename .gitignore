@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+# iOS build outputs (the ios/ project itself is committed)
+ios/App/build/
+ios/App/Pods/
+ios/DerivedData/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+*.ipa
