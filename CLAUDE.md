@@ -24,6 +24,9 @@ src/styles/index.css           Tailwind（preflightなし）+ legacy.css を bas
 tests/smoke.test.ts            jsdomで全タブ描画・主要操作を確認するスモークテスト
 capacitor.config.ts            Capacitor設定
 ios/                           Xcodeプロジェクト（Swift Package Manager）。`npx cap add ios` で生成済み
+resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコンは
+                               ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+                               （1024x1024・RGB・透過なしのPNG）に変換して配置する
 .github/workflows/ios-build.yml  手動実行で未署名 .ipa をビルド
 ```
 
