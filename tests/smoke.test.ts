@@ -80,6 +80,18 @@ describe('Study Dice Tree engine', () => {
     vi.useRealTimers();
   });
 
+  it('study reminders can be added, toggled by weekday and deleted from the home tab', () => {
+    g().go('home');
+    const add = [...document.querySelectorAll<HTMLButtonElement>('#main button.alt')].find((b) => b.textContent === '＋通学（行き）');
+    add?.click();
+    expect(_state().rem).toHaveLength(1);
+    expect(_state().rem[0]).toMatchObject({ on: true, tm: '07:30', dy: [1, 2, 3, 4, 5] });
+    g().remDay(0, 6); // add Saturday
+    expect(_state().rem[0].dy).toContain(6);
+    g().remDel(0);
+    expect(_state().rem).toHaveLength(0);
+  });
+
   it('dice session start / abort', () => {
     g().go('dice');
     g().setF(0, 3);

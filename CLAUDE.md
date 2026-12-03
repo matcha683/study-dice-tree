@@ -17,6 +17,7 @@ src/legacy/types.ts            保存データ(AppState)などの型
 src/legacy/data.ts             問題データ・定数（元HTMLからそのまま）
 src/legacy/claude.d.ts         claude.ai上でのみ存在する `claude` ランタイムの型（アプリでは undefined）
 src/native/timerNotifications.ts  タイマー終了のローカル通知（iOS）/ Web通知+音のフォールバック
+src/native/studyReminderNotifications.ts  学習リマインダーを毎週の通知として登録
 src/native/reminders.ts        iOSリマインダー連携（ショートカット StudyDiceAddReminder のURL起動）
 src/components/ReminderGuideModal.tsx  ショートカット作成手順のガイド（React + Tailwind）
 src/styles/legacy.css          元HTMLのCSSをそのままコピー（見た目の基準）
@@ -24,6 +25,7 @@ src/styles/index.css           Tailwind（preflightなし）+ legacy.css を bas
 tests/smoke.test.ts            jsdomで全タブ描画・主要操作を確認するスモークテスト
 capacitor.config.ts            Capacitor設定
 ios/                           Xcodeプロジェクト（Swift Package Manager）。`npx cap add ios` で生成済み
+public/alarm.wav               タイマー終了の通知音（scripts/make-alarm-sound.py で生成）
 resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコンは
                                ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
                                （1024x1024・RGB・透過なしのPNG）に変換して配置する
@@ -43,9 +45,16 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
 
 ### ネイティブ機能
 - **タイマー通知**: 集中（ポモドーロ/時間指定）の開始とサイコロ（時間モード）の開始で
-  `scheduleTimer()` により終了時刻のローカル通知を予約。一時停止・スキップ・リセット・終了・中止で
-  `cancelTimer()`。処理はキューで直列化しているので、連打しても古い通知が残らない。
+  `scheduleTimer()` により終了時刻のローカル通知を予約。音は `public/alarm.wav`（約28秒。iOSの上限は30秒。
+  `python scripts/make-alarm-sound.py` で再生成）で、30秒おきに3回（ID: pomo 1001–1003 / dice 1011–1013）。
+  一時停止・スキップ・リセット・終了・中止で `cancelTimer()`、アプリに戻ったら `silenceDueTimers()` で残りを止める。
+  処理はキューで直列化しているので、連打しても古い通知が残らない。
   Web（Windowsでの確認）では setTimeout + Web Notification + アプリ内アラーム音で代替。
+  プラグインは通知音ファイルを web アセットの `public/` 直下から探すので、音声ファイルは `public/` 直下に置く。
+- **学習リマインダー（ホーム）**: `src/native/studyReminderNotifications.ts` の `syncStudyReminders()` が、
+  有効なリマインダーの曜日ごとに毎週繰り返す通知（ID 2000–2999、最大56件。iOSは1アプリ64件まで）を登録する。
+  リマインダーを変更する関数（remF / remDay / remDel / remAdd）は必ず `syncRem()` を呼ぶ。Web では何もしない
+  （元のアプリ内チェック `chkRem()` のみ）。
 - **リマインダー連携**: `shortcuts://run-shortcut?name=StudyDiceAddReminder&input=text&text=...` を開く。
   初回タップ時はガイドモーダルを表示（`S.rg` で既読管理）。iPhone以外のブラウザではテキストをコピー。
 

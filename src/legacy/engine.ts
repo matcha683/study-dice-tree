@@ -21,7 +21,8 @@ import type {
   TableBlank,
   TodoItem,
 } from './types';
-import { cancelTimer, isNative, scheduleTimer } from '../native/timerNotifications';
+import { cancelTimer, isNative, scheduleTimer, silenceDueTimers } from '../native/timerNotifications';
+import { syncStudyReminders } from '../native/studyReminderNotifications';
 import { addToReminders, openExternalUrl, openReminderGuide } from '../native/reminders';
 
 /* ------------------------------------------------------------------ helpers */
@@ -111,6 +112,7 @@ function applyRemote(d: { s: string; ts: number }): void {
   fix();
   S.ts = d.ts;
   store();
+  syncRem(); // [app]
   const a = document.activeElement;
   if (tab === 'quiz' || (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName))) return;
   render();
@@ -999,7 +1001,7 @@ function vPomo(): string {
   if (!p.run && !p.left) p.left = pLen() * 60;
   return `<h1>集中</h1><div class="seg"><button class="${c ? '' : 'on'}" onclick="pMode('p')">ポモドーロ</button><button class="${c ? 'on' : ''}" onclick="pMode('c')">時間を指定</button></div>
 <div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${c ? '' : '今日 ' + (p.pd[day()] || 0) + '回'}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div>${S.scOn && (p.ph === 'w' || c) ? `<div style="text-align:center;margin-top:10px"><a href="${scUrl(Math.ceil(p.left / 60))}" target="_blank" rel="noopener">時計アプリのタイマーを開始（${Math.ceil(p.left / 60)}分）</a></div>` : ''}
-<div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">${p.run ? '一時停止' : '開始'}</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button><button class="alt" onclick="pRes()">リセット</button></div><p class="mut" style="text-align:center">${isNative() ? '終了時刻をiPhoneの通知に予約するので、画面ロック中やアプリを閉じていても通知音が鳴ります。' : 'ブラウザでは、このページを開いている間に音と通知でお知らせします。'}</p></div>
+<div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">${p.run ? '一時停止' : '開始'}</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button><button class="alt" onclick="pRes()">リセット</button></div><p class="mut" style="text-align:center">${isNative() ? '終了時刻をiPhoneの通知に予約するので、画面ロック中やアプリを閉じていても約30秒のアラーム音が鳴ります（30秒おきに3回。アプリを開くと止まります）。iPhoneが消音モードのときは振動のみです。' : 'ブラウザでは、このページを開いている間に音と通知でお知らせします。'}</p></div>
 ${!p.run && !p.act && (p.ph === 'w' || c) ? `<div class="card">${vPick()}</div>` : ''}
 <div class="card"><h2>設定（分）</h2>${c ? `<label class="mut">勉強時間<input type="number" min="1" value="${p.c}" onchange="pSet('c',this.value)"></label>` : `<div class="row"><label class="mut" style="flex:1">集中<input type="number" min="1" value="${p.w}" onchange="pSet('w',this.value)"></label><label class="mut" style="flex:1">休憩<input type="number" min="1" value="${p.b}" onchange="pSet('b',this.value)"></label><label class="mut" style="flex:1">長い休憩<input type="number" min="1" value="${p.l}" onchange="pSet('l',this.value)"></label></div>`}<p class="mut">開始から実際に経過した時間を記録します。途中で終了した場合も、その時間が記録されます。</p></div>
 <details class="card"><summary><b>iOSの時計アプリと連動（ショートカット）</b></summary><label class="row" style="margin:10px 0"><input type="checkbox" ${S.scOn ? 'checked' : ''} onchange="S.scOn=this.checked;save()">開始時に時計アプリのタイマーも起動する</label><label class="mut">ショートカット名<input value="${esc(S.scName)}" onchange="S.scName=this.value;save()"></label><p class="mut">事前準備：ショートカットAppで新規ショートカットを作り、上の名前を付けます。「タイマーを開始」を追加し、時間を「ショートカットの入力」、単位を「分」にします。開始時には、分数をクリップボードにもコピーします。ショートカットの最初のブロックで「もし入力がない場合」を「クリップボードを取得」にしておくと、ショートカットを自分で実行したときも、その分数でタイマーが始まります。連動できるのは開始だけで、停止や一時停止は時計アプリ側でも操作が必要です。このページはclaude.ai内で動くため、表示形式によってはショートカットを起動できないことがあります。その場合は「URLをコピー」でコピーし、Safariのアドレス欄に貼り付けて、ショートカット自体が動くか確認してください。</p><div class="row"><a href="${scUrl(1)}" target="_blank" rel="noopener">テスト（1分）：ここをタップ</a><button class="alt" onclick="copySc()">URLをコピー</button></div></details>`;
@@ -1300,7 +1302,7 @@ function sugGo(): void {
 /* --------------------------------------------------- in-app reminders */
 
 const vRem = (): string =>
-  `<h2>学習リマインダー</h2><p class="mut">設定した時刻にアプリを開いていると、メッセージを表示して音と振動で知らせます。アプリを閉じている間は通知されません。</p>${S.rem
+  `<h2>学習リマインダー</h2><p class="mut">${isNative() ? '設定した曜日・時刻をiPhoneの通知に登録します。アプリを閉じていても通知され、アプリを開いているときはメッセージも表示します。' : '設定した時刻にアプリを開いていると、メッセージを表示して音と振動で知らせます。アプリを閉じている間は通知されません。'}</p>${S.rem
     .map(
       (r, i) =>
         `<div style="border-top:1px solid var(--bd);padding:12px 0"><div class="row sp"><label class="row"><input type="checkbox" ${r.on ? 'checked' : ''} onchange="remF(${i},'on',this.checked)"><b>${esc(r.l)}</b></label><button class="x" onclick="remDel(${i})">削除</button></div><input type="time" value="${r.tm}" aria-label="時刻" onchange="remF(${i},'tm',this.value)"><div style="margin:6px 0">${[...DW]
@@ -1317,6 +1319,7 @@ function remF(i: number, k: 'on' | 'tm' | 'm', v: boolean | string): void {
   if (k === 'on') r.on = !!v;
   else r[k] = String(v);
   save();
+  syncRem(); // [app]
 }
 function remDay(i: number, k: number): void {
   const d = S.rem[i].dy,
@@ -1324,17 +1327,26 @@ function remDay(i: number, k: number): void {
   if (x < 0) d.push(k);
   else d.splice(x, 1);
   save();
+  syncRem(); // [app]
   render();
 }
 function remDel(i: number): void {
   S.rem.splice(i, 1);
   save();
+  syncRem(); // [app]
   render();
 }
 function remAdd(k: number): void {
   S.rem.push(Object.assign({ id: Date.now(), on: true }, JSON.parse(JSON.stringify(PRE[k]))));
   save();
+  syncRem(); // [app]
   render();
+}
+// [app] Mirror 学習リマインダー into repeating iOS notifications (no-op on the web).
+function syncRem(): void {
+  void syncStudyReminders(S.rem).then((r) => {
+    if (r === 'denied') toast('通知が許可されていません。設定アプリの「通知」で Study Dice Tree をオンにしてください');
+  });
 }
 let FIRED: Record<string, number> = {};
 function chkRem(): void {
@@ -2061,6 +2073,7 @@ export function mountEngine(root: HTMLElement): void {
         /* ignore */
       }
       stopAlarm();
+      silenceDueTimers(); // [app] stop the rest of a ringing notification series
     },
     { passive: true },
   );
@@ -2069,7 +2082,9 @@ export function mountEngine(root: HTMLElement): void {
   });
   setInterval(chkRem, 20000);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) chkRem();
+    if (document.hidden) return;
+    silenceDueTimers(); // [app]
+    chkRem();
   });
   let ty = 0;
   document.addEventListener('touchstart', (e) => (ty = e.touches[0].clientY), { passive: true });
@@ -2086,6 +2101,7 @@ export function mountEngine(root: HTMLElement): void {
   // re-scheduling the native notification with the same id is harmless).
   syncPomoTimer();
   syncDiceTimer();
+  syncRem();
 }
 
 /** Test helper: the current state (read-only use). */
