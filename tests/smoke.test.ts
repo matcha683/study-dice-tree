@@ -141,6 +141,8 @@ describe('Study Dice Tree engine', () => {
     g().go('home');
     expect(_state().hx).toBe(_state().xp); // the gain is consumed once
     expect(document.getElementById('hxBar')).not.toBeNull();
+    expect(document.getElementById('hxHi')).not.toBeNull(); // highlighted gain
+    expect(document.getElementById('hxGain')?.textContent).toMatch(/^\+\d+分の経験値$/);
   });
 
   it("asks once a day whether today's material is decided; 決まっていない opens the roulette tab", () => {

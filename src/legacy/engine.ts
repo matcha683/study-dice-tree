@@ -27,6 +27,7 @@ import { vibrate } from '../native/haptics';
 import { exportBackup, makeBackup, parseBackup } from '../native/backup';
 import { applyReview, addDays, dueCount, isDue, nextLabel } from '../features/review';
 import { dropIn, installSquish } from '../features/physics';
+import { absorb, particleCount } from '../features/xpFx';
 import { LEVEL_UP_EVENT, type LevelUpDetail } from '../components/LevelUpOverlay';
 import { addToReminders, openExternalUrl, openReminderGuide } from '../native/reminders';
 
@@ -428,7 +429,7 @@ function vHome(): string {
   const X = Math.min(S.hx, S.xp),
     l = lv(X),
     ex = S.exam ? gap(S.exam, day()) : null;
-  return `<h1>ホーム</h1><div class="card" style="position:relative"><div id="hxTree">${tree(l)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div><div class="bar" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i></div><div class="mut" id="hxGain" style="text-align:right;height:1.4em;opacity:0;transition:opacity .4s"></div></div>
+  return `<h1>ホーム</h1><div class="card" style="position:relative"><div id="hxTree">${tree(l)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div><div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
 <div class="card"><div class="stats"><div><span class="mut">連続学習</span><b>${S.streak}日</b></div><div><span class="mut">フリーズ</span><b>${S.fz}</b></div><div><span class="mut">試験まで</span><b>${ex === null ? '未設定' : ex >= 0 ? ex + '日' : '終了'}</b></div><div><span class="mut">合格予測率</span><b>${pred()}%</b></div></div>
 <p class="mut">120分勉強するごとにフリーズを1つ獲得します。1日休んでも連続記録を保てます。</p><div style="margin:6px 0 12px"><button class="alt" onclick="openSug(false)">今日やることを提案してもらう</button></div><label class="mut">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label></div>
 ${calRecs().length ? `<div class="card"><h2>カレンダーからのおすすめ</h2>${calRecs().slice(0, 3).map((r) => `<div style="padding:4px 0">${esc(r)}</div>`).join('')}</div>` : ''}<div class="card">${vMs()}</div>
@@ -739,7 +740,7 @@ let D: { mode: DiceMode; real: boolean; roll: boolean; res: string; n: number; v
 const face = (n: number): string =>
   `<div class="face f${n}">${[...Array(9)].map((_, i) => `<i class="${PIP[n].includes(i) ? 'p' : ''}"></i>`).join('')}</div>`;
 const cube = (v: number, i: number): string =>
-  `<div class="dw" style="transform-origin:50% 100%"><div class="cube" id="c${i}" style="transform:rotateX(${FA[v][0]}deg) rotateY(${FA[v][1]}deg)">${[1, 2, 3, 4, 5, 6].map(face).join('')}</div></div>`;
+  `<div class="dw"><div class="cube" id="c${i}" style="transform:rotateX(${FA[v][0]}deg) rotateY(${FA[v][1]}deg)">${[1, 2, 3, 4, 5, 6].map(face).join('')}</div></div>`;
 const dTot = (): number =>
   D.vals && D.vals.length === D.n && D.vals.every((x) => x > 0) ? D.vals.reduce((s, x) => s + S.dv[D.mode][x - 1], 0) : 0;
 function vDice(): string {
@@ -797,13 +798,11 @@ function roll(): void {
           w = c.parentNode as HTMLElement;
         w.animate(
           [
-            // [app] scale(sx, sy) with sx * sy = 1: the die squashes on each landing without changing area
-            { transform: 'translateY(0) scale(1,1)', easing: 'cubic-bezier(.1,.7,.3,1)' },
-            { transform: 'translateY(-170px) scale(.93,1.075)', offset: 0.42, easing: 'cubic-bezier(.7,0,.9,.4)' },
-            { transform: 'translateY(0) scale(1.18,.847)', offset: 0.72, easing: 'cubic-bezier(.1,.7,.3,1)' },
-            { transform: 'translateY(-26px) scale(.96,1.042)', offset: 0.86, easing: 'cubic-bezier(.7,0,.9,.4)' },
-            { transform: 'translateY(0) scale(1.07,.935)', offset: 0.95 },
-            { transform: 'translateY(0) scale(1,1)' },
+            { transform: 'translateY(0)', easing: 'cubic-bezier(.1,.7,.3,1)' },
+            { transform: 'translateY(-170px)', offset: 0.42, easing: 'cubic-bezier(.7,0,.9,.4)' },
+            { transform: 'translateY(0)', offset: 0.72, easing: 'cubic-bezier(.1,.7,.3,1)' },
+            { transform: 'translateY(-26px)', offset: 0.86, easing: 'cubic-bezier(.7,0,.9,.4)' },
+            { transform: 'translateY(0)' },
           ],
           { duration: du },
         );
@@ -1226,63 +1225,137 @@ const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)
 let xpAnimating = false;
 /** Where the running animation is heading; raised if more XP arrives meanwhile. */
 let xpTo = 0;
+let xpFrom = 0;
 
-/** Draw the home bar for XP `x`; `full` keeps it at 100% at a level boundary. Returns false if home is gone. */
-function paintXp(x: number, full = false): boolean {
+/** Current bar tip (percent), for the particles to aim at. */
+let xpTip = 0;
+/** 「+N分の経験値」 label of the running animation (re-applied if home re-renders). */
+let xpGainText = '';
+const showGain = (): void => {
+  const g = document.getElementById('hxGain');
+  if (g && xpGainText && g.textContent !== xpGainText) {
+    g.textContent = xpGainText;
+    g.classList.add('on');
+  }
+};
+const motionOff = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * Draw the home bar for XP `x`. The part gained in this segment (from `startPct`)
+ * is drawn as a separate highlighted piece. `full` keeps it at 100% at a level boundary.
+ * Returns false if home is gone.
+ */
+function paintXp(x: number, startPct: number, full = false): boolean {
   const bar = document.getElementById('hxBar'),
+    hi = document.getElementById('hxHi'),
     sum = document.getElementById('hxSum');
-  if (!bar || !sum) return false;
-  bar.style.transition = 'none';
-  bar.style.width = (full ? 100 : xpPct(x)) + '%';
+  if (!bar || !hi || !sum) return false;
+  const pct = full ? 100 : xpPct(x);
+  bar.style.width = startPct + '%';
+  hi.style.left = startPct + '%';
+  hi.style.width = Math.max(0, pct - startPct) + '%';
+  if (!hi.classList.contains('melt')) hi.classList.add('on');
+  xpTip = pct;
   sum.textContent = xpText(x);
+  showGain();
   return true;
 }
 
-/** Fill the home bar from `from` to `to`, celebrating every level crossed. */
+/** Let the highlighted gain fade into the normal bar colour. */
+async function meltXp(endPct: number): Promise<boolean> {
+  const hi = document.getElementById('hxHi');
+  if (!hi) return false;
+  hi.classList.add('melt');
+  await wait(motionOff() ? 0 : 800);
+  const bar = document.getElementById('hxBar'),
+    hi2 = document.getElementById('hxHi');
+  if (!bar || !hi2) return false;
+  bar.style.width = endPct + '%';
+  hi2.className = '';
+  hi2.style.width = '0';
+  return true;
+}
+
+/** Bar tip in home-card coordinates. */
+function xpTipPos(): { x: number; y: number } | null {
+  const tr = document.getElementById('hxTrack'),
+    card = tr?.parentElement;
+  if (!tr || !card) return null;
+  const a = tr.getBoundingClientRect(),
+    b = card.getBoundingClientRect();
+  return { x: a.left - b.left + (a.width * xpTip) / 100, y: a.top - b.top + a.height / 2 };
+}
+
+/** A small glow at the tip each time a particle is absorbed. */
+function xpPulse(): void {
+  const tr = document.getElementById('hxTrack');
+  if (tr && typeof tr.animate === 'function')
+    tr.animate([{ boxShadow: '0 0 12px 3px rgba(255,214,90,.85)' }, { boxShadow: '0 0 0 0 rgba(255,214,90,0)' }], { duration: 380, easing: 'ease-out' });
+}
+
+/**
+ * Fill the home bar from `from` to `to`: light particles fly into the bar,
+ * the gained part grows smoothly in yellow and then melts into the bar colour.
+ * Every level crossed shows the level-up overlay.
+ */
 async function animateXp(from: number, to: number): Promise<void> {
   S.hx = to; // never replay the same gain, even if the user leaves the tab
   store();
   if (xpAnimating) {
-    xpTo = Math.max(xpTo, to); // already filling: just aim further
+    // Already filling (home was re-rendered or more XP arrived): aim further and keep the label.
+    xpGainText = `+${Math.max(1, Math.round(to - xpFrom))}分の経験値`;
+    xpTo = Math.max(xpTo, to);
+    showGain();
     return;
   }
   xpAnimating = true;
   xpTo = to;
+  xpFrom = from;
+  xpGainText = `+${Math.max(1, Math.round(to - from))}分の経験値`;
+  showGain();
   try {
-    const gain = document.getElementById('hxGain');
-    if (gain) {
-      gain.textContent = `+${Math.max(1, Math.round(to - from))}分の経験値`;
-      gain.style.opacity = '1';
-    }
-    const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    await wait(reducedMotion ? 0 : 450);
+    const still = motionOff();
+    await wait(still ? 0 : 350);
     let x = from;
     while (x < xpTo) {
       const l = lv(x),
         nextT = l < MAXL ? thr(l + 1) : Infinity,
         segEnd = Math.min(xpTo, nextT),
         span = nextT === Infinity ? 1 : nextT - thr(l),
-        dur = reducedMotion ? 0 : 350 + 1100 * Math.min(1, (segEnd - x) / span),
+        ratio = Math.min(1, (segEnd - x) / span),
+        dur = still ? 0 : 500 + 1100 * ratio,
         x0 = x,
-        t0 = performance.now();
+        startPct = xpPct(x0),
+        hi = document.getElementById('hxHi'),
+        card = document.getElementById('hxTrack')?.parentElement;
+      if (!hi || !card) return;
+      hi.className = 'on';
+      if (!paintXp(x0, startPct)) return;
+      // Particles launch first; the bar starts growing as the first ones arrive.
+      const flying = absorb({ host: card, target: xpTipPos, count: particleCount(ratio), spread: dur * 0.85, onHit: xpPulse });
+      await wait(still ? 0 : 560);
+      const t0 = performance.now();
       for (;;) {
         const now = dur ? await nextFrame() : t0 + 1;
         const p = dur ? Math.min(1, (now - t0) / dur) : 1,
-          e = 1 - (1 - p) ** 3; // ease-out: fast, then settles
+          e = p < 0.5 ? 4 * p ** 3 : 1 - (-2 * p + 2) ** 3 / 2; // smooth in and out
         x = x0 + (segEnd - x0) * e;
-        if (!paintXp(x, p >= 1 && segEnd === nextT)) return;
+        if (!paintXp(x, startPct, p >= 1 && segEnd === nextT)) return;
         if (p >= 1) break;
       }
       x = segEnd;
+      await flying;
+      if (!(await meltXp(segEnd === nextT ? 100 : xpPct(x)))) return;
       if (segEnd === nextT) {
         await levelUp(l + 1);
-        if (!paintXp(x)) return;
+        if (!paintXp(x, xpPct(x))) return;
       }
     }
-    await wait(1400);
-    if (gain) gain.style.opacity = '0';
+    await wait(1200);
+    document.getElementById('hxGain')?.classList.remove('on');
   } finally {
     xpAnimating = false;
+    xpGainText = '';
   }
 }
 

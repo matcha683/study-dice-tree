@@ -137,15 +137,14 @@ export interface DropOptions {
   onLand?: () => void;
 }
 
-/** Gravity (px/s²), restitution, and the squash spring for the landing. */
+/** Gravity (px/s²) and restitution for the landing. */
 export const G = 2600;
 export const RESTITUTION = 0.42;
-const LAND: SpringParams = { k: 700, c: 11 };
 const LEAF_COLORS = ['#4aa872', '#2f8d57', '#c58a1f', '#e58aae', '#58b77f'];
 
 /**
  * Drop the study amount onto the card: it falls, counts up while falling,
- * squashes on impact (area-preserving), bounces a few times with energy loss,
+ * bounces a few times with energy loss (keeping its shape),
  * and bursts a few leaves. `el` should be a block element showing the number.
  */
 export function dropIn(el: HTMLElement, o: DropOptions): void {
@@ -158,13 +157,10 @@ export function dropIn(el: HTMLElement, o: DropOptions): void {
   const h = o.height ?? 150;
   let y = -h,
     vy = 0,
-    sy = 1,
-    sv = 0,
     landed = false,
     resting = false,
     t = 0,
     last = performance.now();
-  el.style.transformOrigin = '50% 100%';
   el.style.willChange = 'transform';
   el.textContent = text(0);
   const frame = (now: number): void => {
@@ -178,8 +174,6 @@ export function dropIn(el: HTMLElement, o: DropOptions): void {
         const impact = vy;
         y = 0;
         vy = -impact * RESTITUTION;
-        // Kick the squash spring in proportion to the impact speed.
-        sv -= impact * 0.0011;
         if (!landed) {
           landed = true;
           burst(el);
@@ -192,12 +186,11 @@ export function dropIn(el: HTMLElement, o: DropOptions): void {
         }
       }
     }
-    for (let i = 0; i < 3; i++) [sy, sv] = stepSpring(sy, sv, 1, LAND, dt / 3);
     // Count up while falling, finishing just after the first landing.
     const p = Math.min(1, t / 0.55);
     el.textContent = text(Math.round(o.value * (1 - (1 - p) ** 3)));
-    el.style.transform = squashTransform(sy, y);
-    const done = resting && p >= 1 && Math.abs(sy - 1) < 0.002 && Math.abs(sv) < 0.02;
+    el.style.transform = `translateY(${y.toFixed(2)}px)`;
+    const done = resting && p >= 1;
     if (done) {
       el.style.transform = '';
       el.textContent = text(o.value);

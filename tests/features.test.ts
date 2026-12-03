@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { REVIEW_INTERVALS, addDays, applyReview, dueCount, isDue, type ReviewRecord } from '../src/features/review';
 import { PRESS, PRESS_DEPTH, RELEASE, dampingRatio, squash, stepSpring } from '../src/features/physics';
 import { patternToSteps } from '../src/native/haptics';
+import { bezier, particleCount } from '../src/features/xpFx';
 import { BACKUP_APP, makeBackup, parseBackup } from '../src/native/backup';
 
 describe('review schedule', () => {
@@ -70,6 +71,22 @@ describe('physics', () => {
     }
     expect(max).toBeGreaterThan(1.05);
     expect(x).toBeCloseTo(1, 3);
+  });
+});
+
+describe('XP particles', () => {
+  it('curves end exactly at the bar tip', () => {
+    const p0 = { x: 0, y: 0 },
+      c = { x: 50, y: -80 },
+      tip = { x: 200, y: 120 };
+    expect(bezier(p0, c, tip, 0)).toEqual(p0);
+    expect(bezier(p0, c, tip, 1)).toEqual(tip);
+  });
+
+  it('more XP, more particles (4–18)', () => {
+    expect(particleCount(0)).toBe(4);
+    expect(particleCount(0.5)).toBe(11);
+    expect(particleCount(5)).toBe(18);
   });
 });
 

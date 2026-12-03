@@ -22,6 +22,7 @@ src/native/haptics.ts          振動（iOSは navigator.vibrate 非対応のた
 src/native/backup.ts           データのバックアップ（iOS: 共有シート / Web: ダウンロード）と復元時の検証
 src/features/review.ts         間違えた問題の復習スケジュール（1→3→7→14→30日）。純粋関数
 src/features/physics.ts        バネ・重力の物理演出（面積保存のつぶれ、`.squish` ボタン、結果の落下）
+src/features/xpFx.ts           経験値バーに吸い込まれる光の粒（パーティクル）
 src/components/LevelUpOverlay.tsx  レベルアップ演出（React。エンジンから LEVEL_UP_EVENT で呼ぶ）
 src/native/reminders.ts        iOSリマインダー連携（ショートカット StudyDiceAddReminder のURL起動）
 src/components/ReminderGuideModal.tsx  ショートカット作成手順のガイド（React + Tailwind）
@@ -69,10 +70,10 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
 - **Claude専用機能**: 問題生成・計画の相談/作成・ノート採点は `hasAI()`（claude.ai 上のときだけ true）が偽なら表示しない。
   「ノート」タブは記録がなければナビからも隠す。
 - **今日の教材の質問**: 1日1回（`S.tdq`）、起動時/復帰時に表示。「決まっていない」で教材タブのルーレットを自動で回す。
-- **経験値バー**: `S.hx`＝ホームのバーに表示済みの経験値。ホーム表示時に `S.hx < S.xp` ならバーを伸ばし、
-  レベルをまたぐたびに `LevelUpOverlay` を表示。学習（サイコロ終了・集中の記録）後は自動でホームへ戻る。
+- **経験値バー**: `S.hx`＝ホームのバーに表示済みの経験値。ホーム表示時に `S.hx < S.xp` なら、光の粒がバーの先端へ
+  吸い込まれ、増えた分（`#hxHi`）が黄色で滑らかに伸びてから本来の色に馴染む。レベルをまたぐたびに `LevelUpOverlay` を表示。学習（サイコロ終了・集中の記録）後は自動でホームへ戻る。
 - **物理演出**: `class="squish"` を付けたボタンは押すと面積を保ったままつぶれ、離すとバネで揺れて戻る。
-  サイコロの結果（`#dtot`）は重力で落ちてきて、着地でつぶれ・跳ね返り・葉が舞う。`prefers-reduced-motion` では無効。
+  サイコロ本体と結果（`#dtot`）は**つぶさない**（ユーザー要望）。結果は重力で落ちてきて跳ね返り、葉が舞う。`prefers-reduced-motion` では無効。
 - **バックアップ**: 「記録」タブ。復元では `parseBackup()` で検証し、確認してから上書きする。
 - **新しい保存項目**: `hx` `tdq` `rvOn` `rvTm`、問題記録の `n` `due`。どれも省略可能で、古いデータもそのまま読める。
 
