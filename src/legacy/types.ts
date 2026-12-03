@@ -35,6 +35,10 @@ export interface Question {
 export interface QRecord {
   w: number;
   m: boolean;
+  /** [app] spaced-repetition step (src/features/review.ts) */
+  n?: number;
+  /** [app] next review date YYYY-MM-DD */
+  due?: string;
 }
 
 export interface LogEntry {
@@ -195,5 +199,12 @@ export interface AppState {
   dv: Record<DiceMode, number[]>;
   /** iOSリマインダー連携ガイドを表示済みか（アプリ版で追加） */
   rg: boolean;
+  /** [app] XP already shown on the home bar (the bar animates from here to xp). -1 = unknown */
+  hx: number;
+  /** [app] day the 「今日の教材は決まっていますか？」 question was last asked */
+  tdq: string;
+  /** [app] daily review notification on/off and time (HH:MM) */
+  rvOn: boolean;
+  rvTm: string;
   ts?: number;
 }

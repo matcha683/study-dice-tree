@@ -9,7 +9,7 @@ Vite + React + TypeScript + Tailwind CSS + Capacitor へ移植したもの。
 ## プロジェクト構成
 
 ```
-index.html                     Viteのエントリ（フォント読み込み・#root）
+index.html                     Viteのエントリ（#root）。フォントは @fontsource で同梱（main.tsx で読み込み）
 src/main.tsx                   Reactの起動（StrictModeは使わない：エンジンを二重マウントしないため）
 src/App.tsx                    エンジンのマウント先 + Reactモーダル
 src/legacy/engine.ts           元HTMLの<script>を型付きTSに移植した本体（全タブの描画・ロジック）
@@ -18,11 +18,18 @@ src/legacy/data.ts             問題データ・定数（元HTMLからそのま
 src/legacy/claude.d.ts         claude.ai上でのみ存在する `claude` ランタイムの型（アプリでは undefined）
 src/native/timerNotifications.ts  タイマー終了のローカル通知（iOS）/ Web通知+音のフォールバック
 src/native/studyReminderNotifications.ts  学習リマインダーを毎週の通知として登録
+src/native/haptics.ts          振動（iOSは navigator.vibrate 非対応のため Capacitor Haptics で再現）
+src/native/backup.ts           データのバックアップ（iOS: 共有シート / Web: ダウンロード）と復元時の検証
+src/features/review.ts         間違えた問題の復習スケジュール（1→3→7→14→30日）。純粋関数
+src/features/physics.ts        バネ・重力の物理演出（面積保存のつぶれ、`.squish` ボタン、結果の落下）
+src/components/LevelUpOverlay.tsx  レベルアップ演出（React。エンジンから LEVEL_UP_EVENT で呼ぶ）
 src/native/reminders.ts        iOSリマインダー連携（ショートカット StudyDiceAddReminder のURL起動）
 src/components/ReminderGuideModal.tsx  ショートカット作成手順のガイド（React + Tailwind）
 src/styles/legacy.css          元HTMLのCSSをそのままコピー（見た目の基準）
 src/styles/index.css           Tailwind（preflightなし）+ legacy.css を base レイヤーで読み込み
 tests/smoke.test.ts            jsdomで全タブ描画・主要操作を確認するスモークテスト
+tests/native.test.ts           Capacitorをモックした通知まわりのテスト
+tests/features.test.ts         復習・物理・振動・バックアップ形式の単体テスト
 capacitor.config.ts            Capacitor設定
 ios/                           Xcodeプロジェクト（Swift Package Manager）。`npx cap add ios` で生成済み
 public/alarm.wav               タイマー終了の通知音（scripts/make-alarm-sound.py で生成）
@@ -55,6 +62,21 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
   有効なリマインダーの曜日ごとに毎週繰り返す通知（ID 2000–2999、最大56件。iOSは1アプリ64件まで）を登録する。
   リマインダーを変更する関数（remF / remDay / remDel / remAdd）は必ず `syncRem()` を呼ぶ。Web では何もしない
   （元のアプリ内チェック `chkRem()` のみ）。
+- **振動**: エンジンの `vib()` は `src/native/haptics.ts` の `vibrate()` を呼ぶ。新しく振動させるときもこれを使う。
+- **復習の通知**: 復習がある日に1回だけ通知（ID 3000、`syncReviewNotification()`）。回答後とバックグラウンド移行時に再計算。
+
+### アプリ版で追加した画面の動き
+- **Claude専用機能**: 問題生成・計画の相談/作成・ノート採点は `hasAI()`（claude.ai 上のときだけ true）が偽なら表示しない。
+  「ノート」タブは記録がなければナビからも隠す。
+- **今日の教材の質問**: 1日1回（`S.tdq`）、起動時/復帰時に表示。「決まっていない」で教材タブのルーレットを自動で回す。
+- **経験値バー**: `S.hx`＝ホームのバーに表示済みの経験値。ホーム表示時に `S.hx < S.xp` ならバーを伸ばし、
+  レベルをまたぐたびに `LevelUpOverlay` を表示。学習（サイコロ終了・集中の記録）後は自動でホームへ戻る。
+- **物理演出**: `class="squish"` を付けたボタンは押すと面積を保ったままつぶれ、離すとバネで揺れて戻る。
+  サイコロの結果（`#dtot`）は重力で落ちてきて、着地でつぶれ・跳ね返り・葉が舞う。`prefers-reduced-motion` では無効。
+- **バックアップ**: 「記録」タブ。復元では `parseBackup()` で検証し、確認してから上書きする。
+- **新しい保存項目**: `hx` `tdq` `rvOn` `rvTm`、問題記録の `n` `due`。どれも省略可能で、古いデータもそのまま読める。
+
+### ネイティブ機能（続き）
 - **リマインダー連携**: `shortcuts://run-shortcut?name=StudyDiceAddReminder&input=text&text=...` を開く。
   初回タップ時はガイドモーダルを表示（`S.rg` で既読管理）。iPhone以外のブラウザではテキストをコピー。
 

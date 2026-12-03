@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { exposeOn, mountEngine, _state } from '../src/legacy/engine';
+import { exposeOn, mountEngine, restoreState, _state } from '../src/legacy/engine';
+import { makeBackup } from '../src/native/backup';
+import { addDays } from '../src/features/review';
 import { REMINDER_GUIDE_EVENT } from '../src/native/reminders';
 
 type G = Record<string, (...a: unknown[]) => unknown>;
@@ -9,6 +11,10 @@ const click = (sel: string) => (document.querySelector(sel) as HTMLElement).clic
 
 beforeAll(() => {
   localStorage.clear();
+  // Skip the once-a-day 「今日の教材」 question here; it has its own test below.
+  const t = new Date(),
+    today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  localStorage.setItem('sdt', JSON.stringify({ tdq: today }));
   document.body.innerHTML = '<div id="root"></div>';
   mountEngine(document.getElementById('root') as HTMLElement);
   // jsdom evaluates inline onclick="…" in its own inner global (a real browser uses window).
@@ -25,7 +31,10 @@ describe('Study Dice Tree engine', () => {
   it('renders the home tab with the tree and nav', () => {
     expect(main().querySelector('h1')?.textContent).toBe('ホーム');
     expect(main().querySelector('svg.tree')).not.toBeNull();
-    expect(document.querySelectorAll('#nav button')).toHaveLength(9);
+    // ノート (photo grading) needs Claude, so it is hidden outside claude.ai while there are no notes.
+    const tabs = [...document.querySelectorAll('#nav button')].map((b) => b.textContent);
+    expect(tabs).toHaveLength(8);
+    expect(tabs).not.toContain('ノート');
   });
 
   it.each([
@@ -90,6 +99,72 @@ describe('Study Dice Tree engine', () => {
     expect(_state().rem[0].dy).toContain(6);
     g().remDel(0);
     expect(_state().rem).toHaveLength(0);
+  });
+
+  it('hides Claude-only features outside claude.ai', () => {
+    g().go('quiz');
+    expect(main().textContent).not.toContain('問題をClaudeに作ってもらう');
+    expect(main().textContent).toContain('マイ問題を追加');
+    g().go('plan');
+    expect(main().textContent).not.toContain('Claudeと計画を相談する');
+    expect(main().textContent).toContain('claude.ai でこのアプリを開いたときだけ');
+    expect(main().textContent).toContain('カレンダー連携');
+    g().go('note');
+    expect(main().textContent).not.toContain('ノートを撮影');
+  });
+
+  it('a wrong answer is scheduled for review tomorrow and shown on home', () => {
+    g().go('quiz');
+    const before = Object.keys(_state().q).length;
+    const z = (window as unknown as { Z: { cur: { id: string; a: number } } }).Z;
+    const wrong = z.cur.a === 0 ? 1 : 0;
+    const id = z.cur.id;
+    click('#o' + wrong);
+    expect(Object.keys(_state().q).length).toBeGreaterThanOrEqual(before);
+    const t = new Date(),
+      today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+    expect(_state().q[id].due).toBe(addDays(today, 1));
+    expect(document.getElementById('fb')?.textContent).toContain('次の復習');
+    // Make it due today: the quiz must pick it first and home must count it.
+    _state().q[id].due = today;
+    g().go('home');
+    expect(main().textContent).toContain('今日の復習');
+    expect(main().textContent).toMatch(/[1-9]\d*問/);
+    (z as { cur: unknown }).cur = null; // the quiz never repeats the question just shown
+    g().go('quiz');
+    expect(z.cur.id).toBe(id);
+    expect(document.getElementById('qc')?.textContent).toContain('復習');
+  });
+
+  it('home shows the XP gain from where the bar was last shown', () => {
+    _state().hx = Math.max(0, _state().xp - 5);
+    g().go('home');
+    expect(_state().hx).toBe(_state().xp); // the gain is consumed once
+    expect(document.getElementById('hxBar')).not.toBeNull();
+  });
+
+  it("asks once a day whether today's material is decided; 決まっていない opens the roulette tab", () => {
+    _state().tdq = '';
+    document.dispatchEvent(new Event('visibilitychange'));
+    const pop = document.getElementById('pop');
+    expect(pop?.textContent).toContain('今日の教材は決まっていますか');
+    const no = [...(pop as HTMLElement).querySelectorAll('button')].find((b) => b.textContent === '決まっていない') as HTMLElement;
+    no.click();
+    expect(document.getElementById('pop')).toBeNull();
+    expect(main().querySelector('h1')?.textContent).toBe('教材');
+    // asked already today: no second time
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(document.getElementById('pop')).toBeNull();
+  });
+
+  it('restores a backup', () => {
+    restoreState(makeBackup({ ...JSON.parse(JSON.stringify(_state())), xp: 777, streak: 9 }, {}).sdt, {});
+    expect(_state().xp).toBe(777);
+    expect(_state().hx).toBe(777); // a restore is not shown as a gain
+    expect(main().querySelector('h1')?.textContent).toBe('ホーム');
+    expect(main().textContent).toContain('9日');
+    g().go('log');
+    expect(main().textContent).toContain('データのバックアップ');
   });
 
   it('dice session start / abort', () => {

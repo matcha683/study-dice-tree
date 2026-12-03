@@ -66,3 +66,40 @@ export function syncStudyReminders(rems: StudyReminder[]): Promise<ReminderSyncR
     return 'scheduled';
   });
 }
+
+/* ------------------------------------------------ [app] review reminder */
+
+/** One-shot notification for 「今日の復習」 (ID 3000). */
+const REVIEW_ID = 3000;
+
+export interface ReviewNotice {
+  /** epoch ms to notify */
+  at: number;
+  /** questions due at that time */
+  count: number;
+}
+
+/**
+ * Replace the pending review notification with `next` (or just clear it when null).
+ * The page recomputes this after every answer and when the app goes to the background.
+ */
+export function syncReviewNotification(next: ReviewNotice | null): Promise<ReminderSyncResult | undefined> {
+  if (!isNative()) return Promise.resolve('web');
+  return enqueue(async (): Promise<ReminderSyncResult> => {
+    await LocalNotifications.cancel({ notifications: [{ id: REVIEW_ID }] });
+    if (!next || next.count <= 0 || next.at <= Date.now()) return 'none';
+    if (!(await ensureNotificationPermission())) return 'denied';
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: REVIEW_ID,
+          title: '今日の復習',
+          body: `復習する問題が${next.count}問あります。忘れる前に解き直しましょう。`,
+          schedule: { at: new Date(next.at), allowWhileIdle: true },
+          extra: { kind: 'review' },
+        },
+      ],
+    });
+    return 'scheduled';
+  });
+}

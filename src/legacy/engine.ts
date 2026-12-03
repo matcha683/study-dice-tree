@@ -22,7 +22,12 @@ import type {
   TodoItem,
 } from './types';
 import { cancelTimer, isNative, scheduleTimer, silenceDueTimers } from '../native/timerNotifications';
-import { syncStudyReminders } from '../native/studyReminderNotifications';
+import { syncReviewNotification, syncStudyReminders } from '../native/studyReminderNotifications';
+import { vibrate } from '../native/haptics';
+import { exportBackup, makeBackup, parseBackup } from '../native/backup';
+import { applyReview, addDays, dueCount, isDue, nextLabel } from '../features/review';
+import { dropIn, installSquish } from '../features/physics';
+import { LEVEL_UP_EVENT, type LevelUpDetail } from '../components/LevelUpOverlay';
 import { addToReminders, openExternalUrl, openReminderGuide } from '../native/reminders';
 
 /* ------------------------------------------------------------------ helpers */
@@ -42,6 +47,10 @@ const def = (): AppState => ({
   pm: { w: 25, b: 5, l: 15, ph: 'w', end: 0, left: 0, run: false, cnt: 0, pd: {}, c: 30, mode: 'p', act: 0, st: 0 },
   dv: { time: [10, 15, 20, 30, 45, 60], page: [1, 2, 3, 5, 8, 10], quiz: [5, 10, 15, 20, 25, 30] },
   rg: false,
+  hx: -1,
+  tdq: '',
+  rvOn: true,
+  rvTm: '19:00',
 });
 
 let S: AppState;
@@ -57,6 +66,8 @@ function fix(): void {
   S.sel = Object.assign({ m: '', t: '', k: 's' }, S.sel);
   S.sel.k = 's';
   for (const d in S.dm) if (!S.agg[d]) S.agg[d] = { '未設定': S.dm[d] };
+  // [app] Data saved before the XP animation existed: treat the current XP as already shown.
+  if (!(typeof S.hx === 'number' && S.hx >= 0)) S.hx = S.xp;
 }
 
 /* ----------------------------------------------------- storage / cloud sync */
@@ -198,7 +209,7 @@ function addXp(m: number, b = 0, lab?: string): void {
   const l0 = lv(S.xp);
   setTimeout(() => {
     const l1 = lv(S.xp);
-    if (l1 > l0) toast('木がLv.' + (l1 + 1) + 'になりました');
+    if (l1 > l0 && tab === 'quiz') toast('木がLv.' + (l1 + 1) + 'になりました。ホームで見てみましょう');
   }, 0);
   const o = Math.floor(S.xp / 120);
   S.xp += m + b;
@@ -274,13 +285,8 @@ async function keep(on: boolean): Promise<void> {
     /* not supported */
   }
 }
-const vib = (p: number | number[]): void => {
-  try {
-    if (navigator.vibrate) navigator.vibrate(p);
-  } catch {
-    /* not supported */
-  }
-};
+// [app] navigator.vibrate does not exist on iOS; haptics.ts plays the pattern natively.
+const vib = (p: number | number[]): void => vibrate(p);
 let toastH: ReturnType<typeof setTimeout> | undefined;
 function toast(t: string): void {
   const e = $('#toast');
@@ -347,13 +353,27 @@ const VIEWS: Record<TabId, () => string> = {
 };
 function render(): void {
   clearInterval(tm);
-  $('#nav').innerHTML = TABS.map((t) => `<button class="${tab === t[0] ? 'on' : ''}" onclick="go('${t[0]}')">${t[2]}</button>`).join('');
+  $('#nav').innerHTML = TABS.filter((t) => t[0] !== 'note' || hasAI() || S.notes.length || tab === 'note').map((t) => `<button class="${tab === t[0] ? 'on' : ''}" onclick="go('${t[0]}')">${t[2]}</button>`).join('');
   $('#main').innerHTML = VIEWS[tab]();
   if (tab === 'dice' && S.sess) tick();
   void keep((tab === 'dice' && !!S.sess) || (tab === 'pomo' && S.pm.run));
   if (tab === 'pomo') pTick();
   if (tab === 'quiz') qSetup();
+  // [app] after-render effects
+  if (tab === 'home' && S.hx < S.xp) void animateXp(S.hx, S.xp);
+  else if (S.hx > S.xp) {
+    S.hx = S.xp; // XP went down (streak broken): no animation
+    store();
+  }
+  if (tab === 'dice' && D.fresh) {
+    D.fresh = false;
+    const el = document.getElementById('dtot'),
+      t = dTot();
+    if (el && t) dropIn(el, { value: t, unit: UNIT[D.mode], onLand: () => beep(660, 0.08, 3, 0.1) });
+  }
 }
+/** [app] Claude-powered features exist only when the page runs inside claude.ai. */
+const hasAI = (): boolean => typeof claude !== 'undefined' && !!claude;
 
 /* -------------------------------------------------------------- home tab */
 
@@ -404,14 +424,15 @@ function togF(i: number): void {
   render();
 }
 function vHome(): string {
-  const l = lv(S.xp),
-    nx = l < MAXL ? thr(l + 1) : 0,
-    pc = nx ? Math.min(100, ((S.xp - thr(l)) / (nx - thr(l))) * 100) : 100,
+  // [app] The bar starts from the XP already shown (S.hx) and animates up to S.xp after render.
+  const X = Math.min(S.hx, S.xp),
+    l = lv(X),
     ex = S.exam ? gap(S.exam, day()) : null;
-  return `<h1>ホーム</h1><div class="card">${tree(l)}<div class="big" style="text-align:center">Lv.${l + 1}　${nmL(l)}</div><div class="mut" style="text-align:center">合計 ${Math.floor(S.xp)}分${nx ? '　次のレベルまで ' + Math.ceil(nx - S.xp) + '分' : '　最高レベル'}</div><div class="bar" style="margin-top:12px"><i style="width:${pc}%"></i></div></div>
+  return `<h1>ホーム</h1><div class="card" style="position:relative"><div id="hxTree">${tree(l)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div><div class="bar" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i></div><div class="mut" id="hxGain" style="text-align:right;height:1.4em;opacity:0;transition:opacity .4s"></div></div>
 <div class="card"><div class="stats"><div><span class="mut">連続学習</span><b>${S.streak}日</b></div><div><span class="mut">フリーズ</span><b>${S.fz}</b></div><div><span class="mut">試験まで</span><b>${ex === null ? '未設定' : ex >= 0 ? ex + '日' : '終了'}</b></div><div><span class="mut">合格予測率</span><b>${pred()}%</b></div></div>
 <p class="mut">120分勉強するごとにフリーズを1つ獲得します。1日休んでも連続記録を保てます。</p><div style="margin:6px 0 12px"><button class="alt" onclick="openSug(false)">今日やることを提案してもらう</button></div><label class="mut">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label></div>
 ${calRecs().length ? `<div class="card"><h2>カレンダーからのおすすめ</h2>${calRecs().slice(0, 3).map((r) => `<div style="padding:4px 0">${esc(r)}</div>`).join('')}</div>` : ''}<div class="card">${vMs()}</div>
+<div class="card">${vReview()}</div>
 <div class="card">${vRem()}</div>
 <div class="card">${vTree()}</div>`;
 }
@@ -438,6 +459,10 @@ function pick(): Question {
     if (isM(q)) st.add(q.cat + '|' + (q.sub || 'その他'));
   });
   const cur = Z.cur && Z.cur.id;
+  // [app] Questions due for review come first (oldest due date first).
+  const today = day(),
+    due = P.filter((q) => q.id !== cur && isDue(S.q[q.id], today));
+  if (due.length) return due.map((q): [string, number, Question] => [S.q[q.id].due as string, Math.random(), q]).sort((a, b) => (a[0] === b[0] ? a[1] - b[1] : a[0] < b[0] ? -1 : 1))[0][2];
   let C = P.filter((q) => !isM(q) && q.id !== cur);
   if (!C.length) C = P.filter((q) => q.id !== cur);
   if (!C.length) C = P;
@@ -458,8 +483,8 @@ function vQuiz(): string {
     m = h >= 6 && h < 18 ? '昼モード：一問一答' : '夜モード：じっくり問題';
   return `<h1>問題</h1><div class="mut">出題する分野（未選択の場合は全分野）</div><div style="margin:4px 0 10px">${cats()
     .map((c, i) => `<button class="tg ${S.focus.includes(c) ? 'on' : ''}" onclick="togF(${i})">${esc(c)}</button>`)
-    .join('')}</div><div class="mut">これまでの理解度から、1〜2段階先の問題を優先して出題します。</div><div class="row sp mut" style="margin-top:8px"><span>${m}</span><span>今回 ${Z.n}問</span></div><div class="card" id="qc"></div><div id="fb"></div>
-<div class="card"><h2>問題をClaudeに作ってもらう</h2><textarea id="gp" rows="2" placeholder="例：日商簿記2級の問題を追加して"></textarea><div class="row" style="margin-top:6px"><button id="gb" onclick="gen()">生成して追加</button><button class="alt" onclick="if(confirm('追加した問題をすべて削除しますか？')){S.custom=[];save();render()}">追加分を全削除</button></div><div class="row" style="margin-top:6px"><button class="alt" onclick="$('#gf').click()">参考書を撮影して問題を作る</button><input id="gf" type="file" accept="image/*" multiple hidden onchange="genImg(this.files)"></div><div class="mut" id="gs">追加済み ${S.custom.length}問</div><p class="mut">内容に合わせて、四択・○×・数値入力・表埋め（仕訳など）・並べ替え・図の選択から出題方式を自動で選びます。内容は公式教材でも確認してください。</p></div>
+    .join('')}</div><div class="mut">これまでの理解度から、1〜2段階先の問題を優先して出題します。</div><div class="row sp mut" style="margin-top:8px"><span>${m}</span><span>今回 ${Z.n}問${rvDue() ? '　復習 ' + rvDue() + '問' : ''}</span></div><div class="card" id="qc"></div><div id="fb"></div>
+${hasAI() ? `<div class="card"><h2>問題をClaudeに作ってもらう</h2><textarea id="gp" rows="2" placeholder="例：日商簿記2級の問題を追加して"></textarea><div class="row" style="margin-top:6px"><button id="gb" onclick="gen()">生成して追加</button><button class="alt" onclick="if(confirm('追加した問題をすべて削除しますか？')){S.custom=[];save();render()}">追加分を全削除</button></div><div class="row" style="margin-top:6px"><button class="alt" onclick="$('#gf').click()">参考書を撮影して問題を作る</button><input id="gf" type="file" accept="image/*" multiple hidden onchange="genImg(this.files)"></div><div class="mut" id="gs">追加済み ${S.custom.length}問</div><p class="mut">内容に合わせて、四択・○×・数値入力・表埋め（仕訳など）・並べ替え・図の選択から出題方式を自動で選びます。内容は公式教材でも確認してください。</p></div>` : ''}
 <details class="card"><summary><b>マイ問題を追加</b></summary><p class="mut">自分の参考書の内容を四択にして追加できます。</p><input id="nq" placeholder="問題文"><div style="height:6px"></div><input id="n0" placeholder="選択肢1（正解にする場合は下で選択）"><input id="n1" placeholder="選択肢2" style="margin-top:6px"><input id="n2" placeholder="選択肢3" style="margin-top:6px"><input id="n3" placeholder="選択肢4" style="margin-top:6px"><div class="row" style="margin-top:6px"><select id="na" style="flex:1"><option value="0">正解：1</option><option value="1">正解：2</option><option value="2">正解：3</option><option value="3">正解：4</option></select><button onclick="addQ()">追加</button></div></details>`;
 }
 const shuf = <T>(a: T[]): T[] =>
@@ -498,7 +523,7 @@ function qSetup(): void {
     Z.sh = shuf(q.items || []);
     b = '<div id="ob"></div>';
   }
-  $('#qc').innerHTML = `<div class="mut">${esc(q.cat)}${q.sub ? ' › ' + esc(q.sub) : ''}　難易度${q.d || 1}${r && r.w && !r.m ? '　苦手問題' : ''}</div><p style="font-weight:700;margin:6px 0;white-space:pre-wrap">${esc(q.q)}</p>${b}`;
+  $('#qc').innerHTML = `<div class="mut">${esc(q.cat)}${q.sub ? ' › ' + esc(q.sub) : ''}　難易度${q.d || 1}${isDue(r, day()) ? '　<b style="color:var(--ac2)">復習</b>' : r && r.w && !r.m ? '　苦手問題' : ''}</div><p style="font-weight:700;margin:6px 0;white-space:pre-wrap">${esc(q.q)}</p>${b}`;
   $('#fb').innerHTML = '';
   if (k === 'order') oR();
 }
@@ -586,10 +611,12 @@ function fin(ok: boolean, extra: string): void {
     beep(180, 0.25);
     vib([80, 40, 80]);
   }
+  applyReview(r, ok, day()); // [app]
+  syncReview();
   addXp(sec / 60, bonus, q.cat);
   const a = pred(),
     d = Math.round((a - b) * 10) / 10;
-  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>　合格予測率 ${a}%（${d >= 0 ? '+' : ''}${d}%）<p class="mut">${extra || ''}${esc(q.e || '')}</p><button onclick="qSetup()">次の問題（↑スワイプ / →キー）</button></div>`;
+  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>　合格予測率 ${a}%（${d >= 0 ? '+' : ''}${d}%）<p class="mut">${extra || ''}${esc(q.e || '')}${nextLabel(r) ? `<br>${nextLabel(r)}` : ''}</p><button onclick="qSetup()">次の問題（↑スワイプ / →キー）</button></div>`;
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- validates untrusted AI JSON
 function norm(r: any): Question | null {
@@ -708,11 +735,11 @@ function addQ(): void {
 
 /* -------------------------------------------------------------- dice tab */
 
-let D: { mode: DiceMode; real: boolean; roll: boolean; res: string; n: number; vals: number[] | null };
+let D: { mode: DiceMode; real: boolean; roll: boolean; res: string; n: number; vals: number[] | null; fresh: boolean };
 const face = (n: number): string =>
   `<div class="face f${n}">${[...Array(9)].map((_, i) => `<i class="${PIP[n].includes(i) ? 'p' : ''}"></i>`).join('')}</div>`;
 const cube = (v: number, i: number): string =>
-  `<div class="dw"><div class="cube" id="c${i}" style="transform:rotateX(${FA[v][0]}deg) rotateY(${FA[v][1]}deg)">${[1, 2, 3, 4, 5, 6].map(face).join('')}</div></div>`;
+  `<div class="dw" style="transform-origin:50% 100%"><div class="cube" id="c${i}" style="transform:rotateX(${FA[v][0]}deg) rotateY(${FA[v][1]}deg)">${[1, 2, 3, 4, 5, 6].map(face).join('')}</div></div>`;
 const dTot = (): number =>
   D.vals && D.vals.length === D.n && D.vals.every((x) => x > 0) ? D.vals.reduce((s, x) => s + S.dv[D.mode][x - 1], 0) : 0;
 function vDice(): string {
@@ -727,10 +754,10 @@ function vDice(): string {
     .join('')}</div>
 <div class="row" style="margin-top:14px"><span>サイコロの数</span><button class="alt" onclick="dn(-1)" aria-label="減らす">−</button><b>${n}</b><button class="alt" onclick="dn(1)" aria-label="増やす">＋</button></div>
 <div class="scene" aria-live="polite"><div class="tray">${vs.map(cube).join('')}</div></div>
-${tot ? `<div class="big" style="text-align:center">${tot}${UNIT[D.mode]}</div><div class="mut" style="text-align:center">出目 ${(D.vals as number[]).join('、')}</div>` : `<div class="mut" style="text-align:center">${D.real ? '出た目を選んでください' : 'サイコロを振ってください'}</div>`}
+${tot ? `<div class="big" id="dtot" style="text-align:center;font-size:44px;line-height:1.2;display:inline-block;width:100%">${D.fresh ? '' : tot + UNIT[D.mode]}</div><div class="mut" style="text-align:center">出目 ${(D.vals as number[]).join('、')}</div>` : `<div class="mut" style="text-align:center">${D.real ? '出た目を選んでください' : 'サイコロを振ってください'}</div>`}
 <label class="row mut" style="margin:14px 0"><input type="checkbox" ${D.real ? 'checked' : ''} onchange="D.real=this.checked;D.vals=null;render()">手持ちのサイコロを使う</label>
-${D.real ? vs.map((_, i) => `<div class="mut" style="margin-top:8px">${n > 1 ? 'サイコロ' + (i + 1) : '出た目'}</div><div class="num">${[1, 2, 3, 4, 5, 6].map((k) => `<button class="${D.vals && D.vals[i] === k ? 'on' : ''}" onclick="setF(${i},${k})">${k}</button>`).join('')}</div>`).join('') : `<div class="row" style="justify-content:center"><button ${D.roll ? 'disabled' : ''} onclick="roll()">振る</button></div>`}
-${tot ? `<div style="margin-top:16px">${vPick()}</div><div class="row" style="justify-content:center;margin-top:16px"><button onclick="start()">この目標で勉強を始める</button></div>` : ''}</div>
+${D.real ? vs.map((_, i) => `<div class="mut" style="margin-top:8px">${n > 1 ? 'サイコロ' + (i + 1) : '出た目'}</div><div class="num">${[1, 2, 3, 4, 5, 6].map((k) => `<button class="${D.vals && D.vals[i] === k ? 'on' : ''}" onclick="setF(${i},${k})">${k}</button>`).join('')}</div>`).join('') : `<div class="row" style="justify-content:center"><button class="squish" ${D.roll ? 'disabled' : ''} onclick="roll()" style="padding:14px 44px;font-size:18px;border-radius:14px">振る</button></div>`}
+${tot ? `<div style="margin-top:16px">${vPick()}</div><div class="row" style="justify-content:center;margin-top:16px"><button class="squish" onclick="start()" style="border-radius:12px">この目標で勉強を始める</button></div>` : ''}</div>
 <details class="card"><summary><b>目の値を変更（${MODE[D.mode]}）</b></summary><p class="mut">出た目ごとの値です。複数のサイコロの場合は、各出目の値を合計します。</p><div class="num" style="margin-top:8px">${v.map((x, i) => `<input type="number" min="1" value="${x}" aria-label="目${i + 1}" onchange="S.dv[D.mode][${i}]=Math.max(1,+this.value||1);save();render()">`).join('')}</div></details>`;
 }
 function dn(d: number): void {
@@ -744,6 +771,7 @@ function dn(d: number): void {
 function setF(i: number, k: number): void {
   if (!D.vals) D.vals = Array(D.n).fill(0);
   (D.vals as number[])[i] = k;
+  if (dTot()) D.fresh = true; // [app] drop the result in
   D.res = '';
   render();
 }
@@ -756,6 +784,7 @@ function roll(): void {
   render();
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) {
     D.roll = false;
+    D.fresh = true;
     render();
     return;
   }
@@ -768,11 +797,13 @@ function roll(): void {
           w = c.parentNode as HTMLElement;
         w.animate(
           [
-            { transform: 'translateY(0)', easing: 'cubic-bezier(.1,.7,.3,1)' },
-            { transform: 'translateY(-170px)', offset: 0.42, easing: 'cubic-bezier(.7,0,.9,.4)' },
-            { transform: 'translateY(0)', offset: 0.72, easing: 'cubic-bezier(.1,.7,.3,1)' },
-            { transform: 'translateY(-26px)', offset: 0.86, easing: 'cubic-bezier(.7,0,.9,.4)' },
-            { transform: 'translateY(0)' },
+            // [app] scale(sx, sy) with sx * sy = 1: the die squashes on each landing without changing area
+            { transform: 'translateY(0) scale(1,1)', easing: 'cubic-bezier(.1,.7,.3,1)' },
+            { transform: 'translateY(-170px) scale(.93,1.075)', offset: 0.42, easing: 'cubic-bezier(.7,0,.9,.4)' },
+            { transform: 'translateY(0) scale(1.18,.847)', offset: 0.72, easing: 'cubic-bezier(.1,.7,.3,1)' },
+            { transform: 'translateY(-26px) scale(.96,1.042)', offset: 0.86, easing: 'cubic-bezier(.7,0,.9,.4)' },
+            { transform: 'translateY(0) scale(1.07,.935)', offset: 0.95 },
+            { transform: 'translateY(0) scale(1,1)' },
           ],
           { duration: du },
         );
@@ -783,6 +814,7 @@ function roll(): void {
       });
       setTimeout(() => {
         D.roll = false;
+        D.fresh = true; // [app]
         vib(40);
         beep(220, 0.06);
         render();
@@ -838,8 +870,9 @@ function finish(): void {
       ? `${s.target}分の目標に対し、${mm}分${ss}秒勉強しました。`
       : `${s.target}${UNIT[s.mode]}を ${mm}分${ss}秒で終えました（1${UNIT[s.mode]}あたり ${(sec / s.target).toFixed(0)}秒）。`;
   beep(660, 0.1, 3);
-  tab = 'dice';
+  tab = 'home'; // [app] show the XP bar rising
   render();
+  toast(D.res);
 }
 // [app] 「中止」: originally an inline `S.sess=null;save();render()`; now also cancels the notification.
 function abortSess(): void {
@@ -925,6 +958,7 @@ function vLog(): string {
 <div class="card"><h2>直近7日の学習時間</h2>${sv}<div class="chips">${leg(keys)}</div><table class="tb" style="margin-top:12px"><thead><tr><th>日付</th><th>学習時間</th></tr></thead><tbody>${ds.map((d) => `<tr><td>${d[2]}（${d[1]}）</td><td>${Math.round(sum(S.agg[d[0]]))}分</td></tr>`).join('')}</tbody></table></div>
 <div class="card"><h2>今月の教材・科目の比率</h2>${mt ? `<div class="row"><svg viewBox="0 0 160 160" width="150" role="img" aria-label="今月の教材・科目の比率">${pie}</svg><div>${me.map(([k, v]) => `<div class="chip"><i style="display:inline-block;width:10px;height:10px;background:${colOf(k)};margin-right:6px"></i>${esc(k)}　${Math.round((v / mt) * 100)}%</div>`).join('')}</div></div>` : '<p class="mut">今月の記録がありません。</p>'}</div>
 <div class="card"><h2>目標の達成率</h2>${rb('最終目標（マイルストーン）', r1)}${rb('今日の目標', r2)}${rb('今週の目標（勉強時間）', gr('w'))}${rb('今月の目標（勉強時間）', gr('m'))}</div>
+${vBackup()}
 <div class="card"><h2>最近の記録</h2>${S.logs.length ? S.logs.slice(0, 20).map((l) => `<div class="row sp" style="border-top:1px solid var(--bd);padding:6px 0"><span>${dl(l.d)}　${esc(l.lab || '未設定')}<span class="mut">　${ML[l.mode] || ''}</span></span><b>${Math.floor(l.sec / 60)}分${l.sec % 60}秒</b></div>`).join('') : '<p class="mut">まだ記録がありません。</p>'}</div>`;
 }
 
@@ -1055,9 +1089,14 @@ const pAct = (): number => {
   const p = S.pm;
   return p.act + (p.run ? (Date.now() - p.st) / 1000 : 0);
 };
-function pRec(s: number): void {
+/** Record a focus session. Returns true when something was logged. */
+function pRec(s: number): boolean {
   const p = S.pm;
-  if ((p.ph === 'w' || p.mode === 'c') && s >= 10) logSes(p.mode === 'c' ? 'custom' : 'pomo', pLen(), s, selLabel());
+  if ((p.ph === 'w' || p.mode === 'c') && s >= 10) {
+    logSes(p.mode === 'c' ? 'custom' : 'pomo', pLen(), s, selLabel());
+    return true;
+  }
+  return false;
 }
 function pTog(): void {
   const p = S.pm,
@@ -1078,7 +1117,7 @@ function pTog(): void {
 }
 function pNext(done: boolean): void {
   const p = S.pm;
-  pRec(Math.round(done && p.run ? p.act + (p.end - p.st) / 1000 : pAct()));
+  const logged = pRec(Math.round(done && p.run ? p.act + (p.end - p.st) / 1000 : pAct()));
   if (done) {
     alarm();
     toast(p.mode === 'c' ? '設定した時間になりました' : p.ph === 'w' ? '集中時間が終了しました。休憩してください' : '休憩時間が終了しました。次の集中に進みます');
@@ -1096,16 +1135,18 @@ function pNext(done: boolean): void {
   p.left = pLen() * 60;
   save();
   void cancelTimer('pomo'); // [app]
+  if (logged) tab = 'home'; // [app] show the XP bar rising
   render();
 }
 function pRes(): void {
   const p = S.pm;
-  pRec(Math.round(pAct()));
+  const logged = pRec(Math.round(pAct()));
   p.run = false;
   p.act = 0;
   p.left = pLen() * 60;
   save();
   void cancelTimer('pomo'); // [app]
+  if (logged) tab = 'home'; // [app]
   render();
 }
 function pMode(m: 'p' | 'c'): void {
@@ -1164,6 +1205,242 @@ function syncDiceTimer(): void {
       },
     });
   } else void cancelTimer('dice');
+}
+
+/* ------------------------------------------------ [app] XP bar animation */
+
+const lvText = (l: number): string => `Lv.${l + 1}　${nmL(l)}`;
+const xpText = (x: number): string => {
+  const l = lv(x),
+    nx = l < MAXL ? thr(l + 1) : 0;
+  return `合計 ${Math.floor(x)}分${nx ? '　次のレベルまで ' + Math.ceil(nx - x) + '分' : '　最高レベル'}`;
+};
+const xpPct = (x: number): number => {
+  const l = lv(x),
+    nx = l < MAXL ? thr(l + 1) : 0;
+  return nx ? Math.min(100, ((x - thr(l)) / (nx - thr(l))) * 100) : 100;
+};
+const nextFrame = (): Promise<number> =>
+  new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(r) : setTimeout(() => r(performance.now()), 16)));
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+let xpAnimating = false;
+/** Where the running animation is heading; raised if more XP arrives meanwhile. */
+let xpTo = 0;
+
+/** Draw the home bar for XP `x`; `full` keeps it at 100% at a level boundary. Returns false if home is gone. */
+function paintXp(x: number, full = false): boolean {
+  const bar = document.getElementById('hxBar'),
+    sum = document.getElementById('hxSum');
+  if (!bar || !sum) return false;
+  bar.style.transition = 'none';
+  bar.style.width = (full ? 100 : xpPct(x)) + '%';
+  sum.textContent = xpText(x);
+  return true;
+}
+
+/** Fill the home bar from `from` to `to`, celebrating every level crossed. */
+async function animateXp(from: number, to: number): Promise<void> {
+  S.hx = to; // never replay the same gain, even if the user leaves the tab
+  store();
+  if (xpAnimating) {
+    xpTo = Math.max(xpTo, to); // already filling: just aim further
+    return;
+  }
+  xpAnimating = true;
+  xpTo = to;
+  try {
+    const gain = document.getElementById('hxGain');
+    if (gain) {
+      gain.textContent = `+${Math.max(1, Math.round(to - from))}分の経験値`;
+      gain.style.opacity = '1';
+    }
+    const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    await wait(reducedMotion ? 0 : 450);
+    let x = from;
+    while (x < xpTo) {
+      const l = lv(x),
+        nextT = l < MAXL ? thr(l + 1) : Infinity,
+        segEnd = Math.min(xpTo, nextT),
+        span = nextT === Infinity ? 1 : nextT - thr(l),
+        dur = reducedMotion ? 0 : 350 + 1100 * Math.min(1, (segEnd - x) / span),
+        x0 = x,
+        t0 = performance.now();
+      for (;;) {
+        const now = dur ? await nextFrame() : t0 + 1;
+        const p = dur ? Math.min(1, (now - t0) / dur) : 1,
+          e = 1 - (1 - p) ** 3; // ease-out: fast, then settles
+        x = x0 + (segEnd - x0) * e;
+        if (!paintXp(x, p >= 1 && segEnd === nextT)) return;
+        if (p >= 1) break;
+      }
+      x = segEnd;
+      if (segEnd === nextT) {
+        await levelUp(l + 1);
+        if (!paintXp(x)) return;
+      }
+    }
+    await wait(1400);
+    if (gain) gain.style.opacity = '0';
+  } finally {
+    xpAnimating = false;
+  }
+}
+
+/** Grow the tree on the home card and show the React level-up overlay; resolves when it closes. */
+function levelUp(l: number): Promise<void> {
+  const t = document.getElementById('hxTree'),
+    lvEl = document.getElementById('hxLv');
+  if (t) t.innerHTML = tree(l);
+  if (lvEl) lvEl.textContent = lvText(l);
+  beep(523, 0.14, 4, 0.12);
+  vib([60, 60, 60, 60, 220]);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    const detail: LevelUpDetail = { level: l + 1, name: nmL(l), svg: tree(l), done: finish };
+    window.dispatchEvent(new CustomEvent<LevelUpDetail>(LEVEL_UP_EVENT, { detail }));
+    setTimeout(finish, 6000); // safety net if nothing shows the overlay
+  });
+}
+
+/* ------------------------------------------------------- [app] review */
+
+const rvIds = (): string[] => pool().map((q) => q.id);
+const rvDue = (): number => dueCount(S.q, rvIds(), day());
+const vReview = (): string => {
+  const n = rvDue(),
+    tomorrow = dueCount(S.q, rvIds(), addDays(day(), 1)) - n;
+  return `<h2>今日の復習</h2>${
+    n
+      ? `<div class="row sp"><span class="big">${n}問</span><button class="squish" style="border-radius:12px" onclick="go('quiz')">復習する</button></div>`
+      : '<p class="mut">今日復習する問題はありません。</p>'
+  }${tomorrow > 0 ? `<div class="mut">明日の復習 ${tomorrow}問</div>` : ''}<p class="mut">間違えた問題は、1日後・3日後・7日後・14日後・30日後に「問題」タブで優先して出題されます。</p>${
+    isNative()
+      ? `<label class="row mut"><input type="checkbox" ${S.rvOn ? 'checked' : ''} onchange="rvSet('on',this.checked)">復習がある日に通知する</label>${S.rvOn ? `<label class="mut">通知の時刻<input type="time" value="${esc(S.rvTm)}" onchange="rvSet('tm',this.value)"></label>` : ''}`
+      : ''
+  }`;
+};
+function rvSet(k: 'on' | 'tm', v: boolean | string): void {
+  if (k === 'on') S.rvOn = !!v;
+  else S.rvTm = String(v);
+  save();
+  syncReview();
+  render();
+}
+/** When to send the next 「今日の復習」 notification (null = none needed). */
+function reviewNext(now: Date = new Date()): { at: number; count: number } | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(S.rvTm || '');
+  if (!S.rvOn || !m) return null;
+  const at = (d: string): number => {
+    const [y, mo, dd] = d.split('-').map(Number);
+    return new Date(y, mo - 1, dd, +m[1], +m[2]).getTime();
+  };
+  const t = day(now),
+    cToday = dueCount(S.q, rvIds(), t);
+  if (now.getTime() < at(t) && cToday > 0) return { at: at(t), count: cToday };
+  const tm = addDays(t, 1),
+    c = dueCount(S.q, rvIds(), tm);
+  return c > 0 ? { at: at(tm), count: c } : null;
+}
+function syncReview(): void {
+  void syncReviewNotification(reviewNext());
+}
+
+/* ------------------------------------------ [app] today's material prompt */
+
+/** Once a day on launch: 「今日の教材は決まっていますか？」 */
+function askMaterial(tries = 0): void {
+  const t = day();
+  if (S.tdq === t || S.sess || S.pm.run) return;
+  if (document.getElementById('pop')) {
+    if (tries < 5) setTimeout(() => askMaterial(tries + 1), 2000);
+    return;
+  }
+  S.tdq = t;
+  save();
+  popBox(
+    `<div class="mut">${dl(t)}</div><div class="big" style="margin:8px 0">今日の教材は決まっていますか？</div>${
+      S.mat.length
+        ? `<select id="tdqSel" aria-label="今日の教材"><option value="">（教材を選ぶ）</option>${S.mat.map((m) => `<option value="${m.id}" ${S.sel.m === m.id ? 'selected' : ''}>${esc(mLabel(m))}</option>`).join('')}</select>`
+        : '<p class="mut">「教材」タブで教材・科目を登録すると、ここで選んだり、ルーレットで決めたりできます。</p>'
+    }<div class="row" style="margin-top:18px"><button class="squish" style="border-radius:12px" onclick="tdqYes()">決まっている</button><button class="alt" onclick="tdqNo()">決まっていない</button></div>`,
+  );
+}
+function tdqYes(): void {
+  const el = document.getElementById('tdqSel') as HTMLSelectElement | null;
+  if (el && el.value) {
+    S.sel.m = +el.value;
+    save();
+    const m = S.mat.find((x) => x.id === S.sel.m);
+    if (m) toast(`今日は「${mLabel(m)}」を勉強しましょう`);
+  }
+  closePop();
+  render();
+}
+function tdqNo(): void {
+  closePop();
+  tab = 'mat';
+  render();
+  if (S.mat.length >= 2) setTimeout(spin, 500);
+  else toast('教材・科目を2つ以上登録すると、ルーレットで決められます');
+}
+
+/* ------------------------------------------------------- [app] backup */
+
+const vBackup = (): string =>
+  `<div class="card"><h2>データのバックアップ</h2><p class="mut">勉強の記録はこの端末の中だけに保存されています。アプリを削除したり、入れ直しに失敗したりすると消えてしまうので、ときどきバックアップを保存してください。${
+    isNative() ? '保存するときは、共有メニューの「"ファイル"に保存」を選びます（iCloud Drive がおすすめです）。' : ''
+  }</p><div class="row"><button class="squish" style="border-radius:12px" onclick="doExport()">バックアップを保存</button><button class="alt" onclick="$('#bkf').click()">バックアップから復元</button><input id="bkf" type="file" accept="application/json,.json" hidden onchange="doImport(this.files)"></div></div>`;
+async function doExport(): Promise<void> {
+  try {
+    const r = await exportBackup(makeBackup(S, FIRED));
+    if (r === 'shared') toast('バックアップを保存しました');
+    else if (r === 'downloaded') toast('バックアップをダウンロードしました');
+  } catch {
+    toast('バックアップを保存できませんでした');
+  }
+}
+async function doImport(fl: FileList | null): Promise<void> {
+  const f = fl && fl[0],
+    inp = document.getElementById('bkf') as HTMLInputElement | null;
+  if (!f) return;
+  try {
+    const b = parseBackup(await f.text()),
+      w = new Date(b.at),
+      when = isNaN(w.getTime()) ? '' : `${w.getMonth() + 1}/${w.getDate()} ${String(w.getHours()).padStart(2, '0')}:${String(w.getMinutes()).padStart(2, '0')} の`;
+    if (confirm(`${when}バックアップで、今のデータを上書きしますか？\n今のデータは消えます。`)) {
+      restoreState(b.sdt, b.sdf || {});
+      toast('バックアップから復元しました');
+    }
+  } catch (e) {
+    toast((e as Error)?.message || '復元できませんでした');
+  }
+  if (inp) inp.value = '';
+}
+/** Replace all data with a backup (exported for tests). */
+export function restoreState(sdt: object, sdf: Record<string, number>): void {
+  S = Object.assign(def(), JSON.parse(JSON.stringify(sdt)));
+  fix();
+  S.hx = S.xp; // restored XP is not a new gain
+  FIRED = { ...sdf };
+  try {
+    localStorage.setItem('sdf', JSON.stringify(FIRED));
+  } catch {
+    /* ignore */
+  }
+  D.n = Math.min(6, Math.max(1, S.dn || 1));
+  D.vals = null;
+  save();
+  syncRem();
+  syncReview();
+  syncPomoTimer();
+  syncDiceTimer();
+  tab = 'home';
+  render();
 }
 
 /* -------------------------------------------------------- [app] reminders */
@@ -1229,6 +1506,8 @@ function localSug(): Suggestion {
   if (w) return { task: `「${w.sub || w.cat}」の間違えた問題を解き直す`, reason: '間違えた問題が未克服です。', minutes: 15, tab: 'quiz', local: 1 };
   return { task: '問題を10問解く', reason: '理解度に合わせた問題が出題されます。', minutes: 15, tab: 'quiz', local: 1 };
 }
+const sugWait = (): string =>
+  `<div class="mut">今日の提案</div><p>${hasAI() ? 'Claudeが今日やることを考えています…' : '記録から今日やることを選んでいます…'}</p>`;
 const popBox = (h: string): void => {
   let e = document.getElementById('pop');
   if (!e) {
@@ -1249,18 +1528,18 @@ const closePop = (): void => {
 function showSug(r: Suggestion): void {
   if (!document.getElementById('pop')) return;
   popBox(
-    `<div class="mut">今日の提案</div><div class="big" style="margin:8px 0">${esc(r.task)}</div><p>${esc(r.reason)}</p><div class="mut">目安 ${r.minutes}分${r.local ? '　（Claudeに接続できないため、記録から選びました）' : ''}</div><div class="row" style="margin-top:18px"><button onclick="sugGo()">これをやる</button><button class="alt" onclick="sugNew()">別の提案</button>${remBtn(r.task).replace('class="x"', 'class="alt"')}<button class="alt" onclick="closePop()">閉じる</button></div>`,
+    `<div class="mut">今日の提案</div><div class="big" style="margin:8px 0">${esc(r.task)}</div><p>${esc(r.reason)}</p><div class="mut">目安 ${r.minutes}分${r.local ? (hasAI() ? '　（Claudeに接続できないため、記録から選びました）' : '　（これまでの記録から選びました）') : ''}</div><div class="row" style="margin-top:18px"><button onclick="sugGo()">これをやる</button><button class="alt" onclick="sugNew()">別の提案</button>${remBtn(r.task).replace('class="x"', 'class="alt"')}<button class="alt" onclick="closePop()">閉じる</button></div>`,
   );
 }
 async function openSug(auto: boolean): Promise<void> {
   if (auto && (S.sess || S.pm.run)) return;
   if (document.getElementById('pop')) return;
-  popBox('<div class="mut">今日の提案</div><p>Claudeが今日やることを考えています…</p>');
+  popBox(sugWait());
   if (S.sug && S.sug.d === day()) return showSug(S.sug.cur);
   void sugNew();
 }
 async function sugNew(): Promise<void> {
-  popBox('<div class="mut">今日の提案</div><p>Claudeが今日やることを考えています…</p>');
+  popBox(sugWait());
   let r: Suggestion | null = null;
   const prev = (S.sug && S.sug.d === day() && S.sug.prev) || [];
   try {
@@ -1590,7 +1869,7 @@ function vMat(): string {
         `<div class="row sp" style="border-top:1px solid var(--bd);padding:8px 0;margin-top:6px"><span><i style="display:inline-block;width:10px;height:10px;background:${colOf(mLabel(m))};margin-right:8px"></i>${esc(mLabel(m))}</span><button class="x" onclick="matDel(${m.id})">削除</button></div>`,
     )
     .join('')}</div>
-<div class="card"><h2>ルーレットで今日の教材を決める</h2>${wheel()}<div class="row" style="justify-content:center;margin-top:10px"><button ${S.mat.length < 2 ? 'disabled' : ''} onclick="spin()">回す</button></div><div style="text-align:center;margin-top:10px">${W.res ? `<div class="big">${esc(W.res)}</div><button style="margin-top:8px" onclick="useW()">この教材で勉強する</button>` : `<span class="mut">${S.mat.length < 2 ? '教材・科目を2つ以上登録すると使えます' : '「回す」で教材を選びます'}</span>`}</div></div>`;
+<div class="card"><h2>ルーレットで今日の教材を決める</h2>${wheel()}<div class="row" style="justify-content:center;margin-top:10px"><button ${S.mat.length < 2 ? 'disabled' : ''} onclick="spin()" class="squish" style="border-radius:12px">回す</button></div><div style="text-align:center;margin-top:10px">${W.res ? `<div class="big">${esc(W.res)}</div><button style="margin-top:8px" onclick="useW()">この教材で勉強する</button>` : `<span class="mut">${S.mat.length < 2 ? '教材・科目を2つ以上登録すると使えます' : '「回す」で教材を選びます'}</span>`}</div></div>`;
 }
 function matAdd(): void {
   const s = $in('#ms').value.trim(),
@@ -1717,13 +1996,13 @@ function vPlan(): string {
     n = ps.n,
     ds = [...Array(n)].map((_, i) => dkey(i)),
     KL: Record<string, string> = { b: '予備日', r: '休み' };
-  return `<h1>計画</h1><div class="card"><h2>設定</h2><div class="seg">${[7, 14]
+  return `<h1>計画</h1>${hasAI() ? `<div class="card"><h2>設定</h2><div class="seg">${[7, 14]
     .map((k) => `<button class="${n === k ? 'on' : ''}" onclick="S.pset.n=${k};save();render()">${k}日間</button>`)
     .join('')}</div><label class="mut">1日の勉強時間の上限（分）<input type="number" min="10" value="${ps.mpd}" onchange="S.pset.mpd=Math.max(10,+this.value||90);save()"></label><div class="mut" style="margin-top:10px">日ごとの種類（タップで切り替え：通常 → 予備日 → 休み）</div><div style="display:flex;flex-wrap:wrap;gap:2px 12px">${ds
     .map((d) => `<button class="tg ${ps.k[d] ? 'on' : ''}" onclick="kc('${d}')">${dl(d)}${ps.k[d] ? '：' + KL[ps.k[d]] : ''}</button>`)
     .join('')}</div><p class="mut">予備日には予定を入れず、遅れた分の調整に使います。休みの日は何も予定を入れません。</p></div>
 <div class="card"><h2>Claudeと計画を相談する</h2>${S.chat.length ? S.chat.map((m) => `<div style="padding:8px 0"><div class="mut">${m.r === 'u' ? 'あなた' : 'Claude'}</div><div style="white-space:pre-wrap">${esc(m.t)}</div></div>`).join('') : '<p class="mut">最終目標、使える時間、不安な科目などを伝えると、目標の達成に必要な勉強量を、一般的な目安と比べて助言します。</p>'}<textarea id="ct" rows="2" placeholder="例：最終目標までに何をどれだけやればよいか教えて"></textarea><div class="row" style="margin-top:6px"><button id="cb" onclick="chatSend()">送信</button><button class="alt" onclick="S.chat=[];save();render()">会話を消去</button></div><div class="mut" id="cs"></div></div>
-<div class="card"><h2>計画を作成</h2><p class="mut">上の設定と相談内容から${n}日間の計画を作ります。作り直すと現在の計画は置き換わります。</p><button id="pb" onclick="planGen()">計画を作成</button><div class="mut" id="ps"></div></div>${planView()}${calCard()}`;
+<div class="card"><h2>計画を作成</h2><p class="mut">上の設定と相談内容から${n}日間の計画を作ります。作り直すと現在の計画は置き換わります。</p><button id="pb" onclick="planGen()">計画を作成</button><div class="mut" id="ps"></div></div>` : '<div class="card"><p class="mut">計画の自動作成とClaudeへの相談は、claude.ai でこのアプリを開いたときだけ使えます。ここでは、カレンダーの予定の取り込みと、作成済みの計画の進み具合を管理できます。</p></div>'}${planView()}${calCard()}`;
 }
 async function chatSend(): Promise<void> {
   const v = $<HTMLTextAreaElement>('#ct').value.trim();
@@ -1919,7 +2198,7 @@ function calRecs(): string[] {
 
 function vNote(): string {
   const av = S.notes.filter((n) => n.score != null);
-  return `<h1>ノート</h1><div class="card"><h2>ノートを採点する</h2><p class="mut">ノートの写真から内容を読み取り、100点満点で採点します。結果は記録され、あとから見返せます。採点はClaudeの知識に基づく目安です。</p>${vPick()}<textarea id="nk" rows="2" placeholder="模範解答や採点基準（任意）" style="margin-top:10px"></textarea><div class="row" style="margin-top:8px"><button onclick="$('#nf').click()">ノートを撮影・選択</button><input id="nf" type="file" accept="image/*" multiple hidden onchange="noteGo(this.files)"></div><div class="mut" id="ns"></div></div>
+  return `<h1>ノート</h1>${hasAI() ? `<div class="card"><h2>ノートを採点する</h2><p class="mut">ノートの写真から内容を読み取り、100点満点で採点します。結果は記録され、あとから見返せます。採点はClaudeの知識に基づく目安です。</p>${vPick()}<textarea id="nk" rows="2" placeholder="模範解答や採点基準（任意）" style="margin-top:10px"></textarea><div class="row" style="margin-top:8px"><button onclick="$('#nf').click()">ノートを撮影・選択</button><input id="nf" type="file" accept="image/*" multiple hidden onchange="noteGo(this.files)"></div><div class="mut" id="ns"></div></div>` : '<div class="card"><p class="mut">ノートの写真の採点は、claude.ai でこのアプリを開いたときだけ使えます。これまでの採点の記録は下で見られます。</p></div>'}
 <div class="card"><div class="row sp"><h2>採点の記録</h2><span class="mut">${av.length ? '平均 ' + Math.round(av.reduce((a, x) => a + (x.score as number), 0) / av.length) + '点' : ''}</span></div>${S.notes.length ? S.notes.map((n) => `<details class="br"><summary><b>${n.score == null ? '―' : n.score + '点'}</b>　${n.d.slice(5)}　${esc(n.lab)}</summary><div class="lf">${esc(n.sum)}</div>${([['良い点', n.good], ['誤り・不正確な点', n.bad], ['不足している点', n.miss]] as [string, string[]][]).map((x) => (x[1] && x[1].length ? `<div class="mut" style="margin-top:6px">${x[0]}</div>${x[1].map((y) => `<div class="lf">${esc(y)}</div>`).join('')}` : '')).join('')}<div class="lf" style="margin-top:6px">次にやること：${esc(n.next || '')}</div><button class="x" onclick="noteDel(${n.id})">削除</button></details>`).join('') : '<p class="mut">まだ記録がありません。</p>'}</div>`;
 }
 async function noteGo(fl: FileList): Promise<void> {
@@ -2026,7 +2305,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     $, go, render, save, delT, addT, togF, openSug, gen, genImg, addQ, ans, chk, oR, qSetup, dn, setF, roll, start, finish,
     abortSess, tg, rm, addStep, addTodo, pMode, pTog, pNext, pRes, pSet, copySc, sugGo, sugNew, closePop, remF, remDel,
     remDay, remAdd, matAdd, matDel, spin, useW, calImport, calFile, kc, pdone, resched, chatSend, planGen, noteGo,
-    noteDel, gset, selM, remGuide, addRem,
+    noteDel, gset, selM, remGuide, addRem, tdqYes, tdqNo, doExport, doImport, rvSet,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });
@@ -2054,7 +2333,7 @@ export function mountEngine(root: HTMLElement): void {
   } catch {
     FIRED = {};
   }
-  D = { mode: 'time', real: false, roll: false, res: '', n: Math.min(6, Math.max(1, S.dn || 1)), vals: null };
+  D = { mode: 'time', real: false, roll: false, res: '', n: Math.min(6, Math.max(1, S.dn || 1)), vals: null, fresh: false };
   tab = S.focus && S.focus.length ? 'quiz' : 'home';
   root.innerHTML =
     '<div id="sy" class="mut" style="text-align:right;padding-top:8px"></div><div id="main"></div><div id="toast"></div><nav><div id="nav"></div></nav>';
@@ -2082,9 +2361,13 @@ export function mountEngine(root: HTMLElement): void {
   });
   setInterval(chkRem, 20000);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+    if (document.hidden) {
+      syncReview(); // [app] going to the background: refresh tomorrow's review notice
+      return;
+    }
     silenceDueTimers(); // [app]
     chkRem();
+    askMaterial(); // [app] the day may have changed while in the background
   });
   let ty = 0;
   document.addEventListener('touchstart', (e) => (ty = e.touches[0].clientY), { passive: true });
@@ -2102,6 +2385,9 @@ export function mountEngine(root: HTMLElement): void {
   syncPomoTimer();
   syncDiceTimer();
   syncRem();
+  syncReview();
+  installSquish();
+  setTimeout(askMaterial, 800);
 }
 
 /** Test helper: the current state (read-only use). */

@@ -16,8 +16,12 @@
   "dependencies": {
     "@capacitor/app-launcher": "^9.0.2",
     "@capacitor/core": "^9.0.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/haptics": "^9.0.0",
     "@capacitor/ios": "^9.0.0",
     "@capacitor/local-notifications": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
+    "@fontsource/zen-maru-gothic": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
