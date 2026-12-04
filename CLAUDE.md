@@ -23,7 +23,8 @@ src/native/studyReminderNotifications.ts  学習リマインダーを毎週の�
 src/native/haptics.ts          振動（iOSは navigator.vibrate 非対応のため Capacitor Haptics で再現）
 src/native/backup.ts           データのバックアップ（iOS: 共有シート / Web: ダウンロード）と復元時の検証
 src/native/durable.ts          データの二重化（Preferences への複製と復旧）と「ファイル」Appへの毎日の自動保存（7日分）
-src/features/review.ts         間違えた問題の復習スケジュール（1→3→7→14→30日）。純粋関数
+src/features/review.ts         全問題の復習スケジュール（1→3→7→14→30→60→120→240日、卒業なし）。純粋関数
+src/features/importQuestions.ts  問題の一括取り込み（CSV／TSV／Ankiのプレーンテキスト書き出し）。純粋関数
 src/features/physics.ts        バネ・重力の物理演出（面積保存のつぶれ、`.squish` ボタン、結果の落下）
 src/features/xpFx.ts           経験値バーに吸い込まれる光の粒（パーティクル）
 src/features/focus.ts          集中セッションの純粋ロジック（離脱の数え方・無傷ボーナス・週のまとめ）
@@ -105,9 +106,15 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
   入力中のポップアップ（ふり返りなど）は他のもので置き換えない（リマインダーはトーストにする）。
 - **ホーム**: 最上部に「次にやること」を1つだけ（`nextStep()`：集中中 → 復習 → 今日の教材 → 2分だけ → 1問だけ）。
   ほかのカードは `hSec()` で折りたたむ。新規ユーザーは3ステップの初回設定（`S.ob`。既存ユーザーは自動で完了扱い）。
+- **思い出す練習**: 4択は選択肢を隠し、答えを思い浮かべてから表示（`S.rcOff` で無効）。カード問題（`k: 'card'`、`back`）は
+  「答えを見る」→ 覚えていた／あやふや（=勘、翌日）／忘れていた。間違えたら1行の自己説明（`S.q[id].x`）を任意で書ける。
+- **復習は全問題**: 初回正解は3日後（確実なら7日後）。最長240日で止まり、卒業しない。古い記録は `scheduleLegacy()` で日付を分散して付与。
+- **取り込み**: 問題タブ「問題をまとめて取り込む」。取り込んだ問題は `S.custom`（id は `i` + ハッシュで重複しない）。
+  Anki の .apkg は読まない（Ankiで「ノートをプレーンテキストで」書き出した .txt を使う）。1回3000問まで。
+- **連続記録が途切れても木は下げない**（`drop()` はメッセージだけ）。
 - **数字は事実だけ**: 「合格予測率」は廃止し、直近20問の正答率（`S.ra`）と解いた問題数を出す。
 - **控えめに**: 準備のチェックリストは初回だけ（`S.rtSeen`）。離脱時の通知は設定でオンにした人だけ（`S.awOn`）。
-- **新しい保存項目（集中機能）**: `fr` `box` `lf` `wk` `wd` `rtOff` `rfOff` `fsc` `amb` `ob` `awOn` `rtSeen` `ra` `bk` `snap`、ログの `in` `fc` `lv` `rc` `h`。すべて省略可能。
+- **新しい保存項目（集中機能）**: `fr` `box` `lf` `wk` `wd` `rtOff` `rfOff` `fsc` `amb` `ob` `awOn` `rtSeen` `ra` `bk` `snap` `rcOff`、問題記録の `x`、ログの `in` `fc` `lv` `rc` `h`。すべて省略可能。
 - **新しい保存項目**: `hx` `tdq` `rvOn` `rvTm`、問題記録の `n` `due`。どれも省略可能で、古いデータもそのまま読める。
 
 ### ネイティブ機能（続き）

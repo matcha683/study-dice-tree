@@ -1,13 +1,15 @@
-// Spaced repetition for questions the user got wrong.
+// Spaced repetition for every answered question.
 //
-// A question enters review when it is answered incorrectly (due tomorrow).
-// Each correct answer on/after its due date moves it one step further:
-// 1 → 3 → 7 → 14 → 30 days, and after that it "graduates" (no more reviews).
-// A wrong answer at any time sends it back to the first step.
+// A wrong answer schedules it for tomorrow; a first correct answer for 3 days later
+// (7 days when the user was sure). Each correct answer on/after its due date moves it one
+// step further: 1 → 3 → 7 → 14 → 30 → 60 → 120 → 240 days, then it stays at 240 days —
+// there is no "graduation", because exams can be months away (Cepeda et al. 2008: the best
+// gap grows with how long the memory must last). A wrong answer sends it back to step 0.
 // The fields live in the existing per-question record (S.q[id]) as optional
 // `n` (step) and `due` (YYYY-MM-DD), so older saved data stays valid.
 
-export const REVIEW_INTERVALS = [1, 3, 7, 14, 30];
+export const REVIEW_INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240];
+const LAST = REVIEW_INTERVALS.length - 1;
 
 export interface ReviewRecord {
   w: number;
@@ -47,12 +49,38 @@ export function applyReview(r: ReviewRecord, correct: boolean, today: string, co
     r.due = addDays(today, REVIEW_INTERVALS[0]);
     return;
   }
-  // Correct, but not in review, or answered before it was due: nothing changes.
-  if (r.due === undefined || r.due > today) return;
-  const n = (r.n ?? 0) + 1;
+  // First correct answer (or an old record without a schedule): start the schedule.
+  if (r.due === undefined) {
+    r.n = conf === 'sure' ? 2 : 1;
+    r.due = addDays(today, REVIEW_INTERVALS[r.n]);
+    return;
+  }
+  // Answered before it was due: nothing changes.
+  if (r.due > today) return;
+  const n = Math.min(LAST, (r.n ?? 0) + 1);
   r.n = n;
-  if (n >= REVIEW_INTERVALS.length) delete r.due;
-  else r.due = addDays(today, REVIEW_INTERVALS[n]);
+  r.due = addDays(today, REVIEW_INTERVALS[n]);
+}
+
+/**
+ * Records saved before every question was scheduled (no `due`): give them one, spread over
+ * the coming days so they do not all come back at once. Returns how many were scheduled.
+ */
+export function scheduleLegacy(records: Record<string, ReviewRecord>, today: string): number {
+  let k = 0;
+  for (const id of Object.keys(records)) {
+    const r = records[id];
+    if (!r || r.due !== undefined) continue;
+    if ((r.n ?? 0) >= 5) {
+      r.n = 4; // finished the old 30-day schedule: next is 30 → 60 days
+      r.due = addDays(today, 7 + (k % 21));
+    } else {
+      r.n = r.w && !r.m ? 0 : 1;
+      r.due = addDays(today, 1 + (k % 7));
+    }
+    k++;
+  }
+  return k;
 }
 
 export const isDue = (r: ReviewRecord | undefined, day: string): boolean => !!(r && r.due && r.due <= day);
@@ -64,6 +92,6 @@ export function dueCount(records: Record<string, ReviewRecord>, ids: string[], d
 
 /** Human label for the step, e.g. 「次は3日後」. */
 export function nextLabel(r: ReviewRecord | undefined): string {
-  if (!r || r.due === undefined) return r && (r.n ?? 0) >= REVIEW_INTERVALS.length ? '復習完了' : '';
+  if (!r || r.due === undefined) return '';
   return `次の復習 ${r.due.slice(5).replace('-', '/')}`;
 }

@@ -36,7 +36,8 @@ import { AMBIENT_LABEL, isAmbientKind, pauseAmbient, startAmbient, stopAmbient }
 import { CARD_STYLES, isCardStyle, renderCard, type CardData, type CardStyle } from '../features/shareCard';
 import { STORY_EVENT, type StoryDetail, type StorySlide } from '../components/StoryOverlay';
 import { PULLBACK_GUIDE_EVENT } from '../components/PullBackGuideModal';
-import { applyReview, addDays, dueCount, isDue, nextLabel, type Confidence } from '../features/review';
+import { applyReview, addDays, dueCount, isDue, nextLabel, scheduleLegacy, type Confidence } from '../features/review';
+import { IMPORT_MAX, importQuestions, mergeQuestions } from '../features/importQuestions';
 import { dropIn, installSquish } from '../features/physics';
 import { appDay, appDayTime, appNow, ymd } from '../features/day';
 import { absorb, particleCount } from '../features/xpFx';
@@ -107,6 +108,7 @@ function fix(): void {
   // [app] people who already use the app skip the first-run setup
   if (!S.ob && (S.logs.length || S.xp > 0 || S.mat.length || S.tot)) S.ob = true;
   if (!Array.isArray(S.ra)) S.ra = [];
+  scheduleLegacy(S.q, appDay()); // [app] all answered questions are now spaced (older data had none)
   S.ra = S.ra.filter((x) => x === 0 || x === 1).slice(-RECENT_N);
   S.logs.forEach((L) => {
     if (L.lv !== undefined && typeof L.lv !== 'number') delete L.lv;
@@ -555,6 +557,8 @@ function vQuiz(): string {
     .map((c, i) => `<button class="tg ${S.focus.includes(c) ? 'on' : ''}" onclick="togF(${i})">${esc(c)}</button>`)
     .join('')}</div><div class="mut">これまでの理解度から、1〜2段階先の問題を優先して出題します。</div><div class="row sp mut" style="margin-top:8px"><span>${m}</span><span>今回 ${Z.n}問${rvDue() ? '　復習 ' + rvDue() + '問' : ''}</span></div><div class="card" id="qc"></div><div id="fb"></div>
 ${hasAI() ? `<div class="card"><h2>問題をClaudeに作ってもらう</h2><textarea id="gp" rows="2" placeholder="例：日商簿記2級の問題を追加して"></textarea><div class="row" style="margin-top:6px"><button id="gb" onclick="gen()">生成して追加</button><button class="alt" onclick="if(confirm('追加した問題をすべて削除しますか？')){S.custom=[];save();render()}">追加分を全削除</button></div><div class="row" style="margin-top:6px"><button class="alt" onclick="$('#gf').click()">参考書を撮影して問題を作る</button><input id="gf" type="file" accept="image/*" multiple hidden onchange="genImg(this.files)"></div><div class="mut" id="gs">追加済み ${S.custom.length}問</div><p class="mut">内容に合わせて、四択・○×・数値入力・表埋め（仕訳など）・並べ替え・図の選択から出題方式を自動で選びます。内容は公式教材でも確認してください。</p></div>` : ''}
+<label class="row mut" style="margin:8px 0"><input type="checkbox" ${S.rcOff ? '' : 'checked'} onchange="S.rcOff=!this.checked;save();qSetup()">選択肢を見る前に、答えを思い浮かべる（思い出す練習）</label>
+${vImport()}
 <details class="card"><summary><b>マイ問題を追加</b></summary><p class="mut">自分の参考書の内容を四択にして追加できます。</p><input id="nq" placeholder="問題文"><div style="height:6px"></div><input id="n0" placeholder="選択肢1（正解にする場合は下で選択）"><input id="n1" placeholder="選択肢2" style="margin-top:6px"><input id="n2" placeholder="選択肢3" style="margin-top:6px"><input id="n3" placeholder="選択肢4" style="margin-top:6px"><div class="row" style="margin-top:6px"><select id="na" style="flex:1"><option value="0">正解：1</option><option value="1">正解：2</option><option value="2">正解：3</option><option value="3">正解：4</option></select><button onclick="addQ()">追加</button></div></details>`;
 }
 const shuf = <T>(a: T[]): T[] =>
@@ -562,6 +566,7 @@ const shuf = <T>(a: T[]): T[] =>
 const svgSrc = (c: string): string => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(c);
 const isBlank = (c: unknown): c is TableBlank => typeof c !== 'string';
 function qSetup(): void {
+  keepSx(); // [app] keep a one-line explanation typed but not saved
   Z.cur = pick();
   Z.done = false;
   Z.t0 = Date.now();
@@ -593,7 +598,11 @@ function qSetup(): void {
   } else if (k === 'order') {
     Z.sh = shuf(q.items || []);
     b = '<div id="ob"></div>';
-  }
+  } else if (k === 'card')
+    b = `<div id="cb"><p class="mut">答えを頭の中で（または紙に）思い出してから、確かめてください。</p><button class="squish" style="width:100%;border-radius:12px" onclick="cardShow()">答えを見る</button></div>`;
+  // [app] recall first: the choices stay hidden until the user has an answer in mind
+  if ((k === 'mc' || k === 'img') && !S.rcOff)
+    b = `<div id="rvw"><p class="mut">選択肢を見る前に、答えを頭の中で思い浮かべてください。</p><button class="alt" id="rvl" onclick="qReveal()">思い浮かべた → 選択肢を見る</button></div><div id="chs" hidden>${b}</div>`;
   $('#qc').innerHTML = `<div class="mut">${esc(q.cat)}${q.sub ? ' › ' + esc(q.sub) : ''}　難易度${q.d || 1}${isDue(r, day()) ? '　<b style="color:var(--ac2)">復習</b>' : r && r.w && !r.m ? '　苦手問題' : ''}</div><p style="font-weight:700;margin:6px 0;white-space:pre-wrap">${esc(q.q)}</p>${cfHtml()}${b}`;
   $('#fb').innerHTML = '';
   if (k === 'order') oR();
@@ -690,7 +699,7 @@ function fin(ok: boolean, extra: string): void {
   S.ra = [...(S.ra || []), ok ? 1 : 0].slice(-RECENT_N);
   save();
   const ra = recentAcc();
-  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>${ra ? `　直近${ra.n}問の正答率 ${ra.pct}%` : ''}<p class="mut">${extra || ''}${esc(q.e || '')}${nextLabel(r) ? `<br>${nextLabel(r)}` : ''}</p><button onclick="qSetup()">次の問題（↑スワイプ / →キー）</button>${Z.one ? '<button class="alt" onclick="oneStop()" style="margin-left:8px">ここでやめる</button>' : ''}</div>`;
+  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>${ra ? `　直近${ra.n}問の正答率 ${ra.pct}%` : ''}<p class="mut">${extra || ''}${esc(q.e || '')}${nextLabel(r) ? `<br>${nextLabel(r)}` : ''}</p>${sxHtml(ok, r)}<button onclick="qSetup()">次の問題（↑スワイプ / →キー）</button>${Z.one ? '<button class="alt" onclick="oneStop()" style="margin-left:8px">ここでやめる</button>' : ''}</div>`;
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- validates untrusted AI JSON
 function norm(r: any): Question | null {
@@ -804,6 +813,110 @@ function addQ(): void {
   S.custom.push({ id: 'c' + Date.now(), cat: 'マイ教材', t: 'q', q: t, c, a: +$<HTMLSelectElement>('#na').value, e: 'マイ問題', sub: '手入力', d: 2 });
   save();
   toast('追加しました');
+  render();
+}
+
+/* ------------------------------------- [app] recall practice: cards, recall first */
+
+function qReveal(): void {
+  document.getElementById('rvw')?.remove();
+  document.getElementById('chs')?.removeAttribute('hidden');
+}
+function cardShow(): void {
+  const q = Z.cur;
+  if (!q || Z.done) return;
+  $('#cb').innerHTML = `<div class="card" style="white-space:pre-wrap;margin:8px 0"><b>${esc(q.back || '')}</b></div><div class="mut">思い出せましたか？</div><div class="row" style="margin-top:6px;flex-wrap:wrap"><button onclick="cardRate(2)">覚えていた</button><button class="alt" onclick="cardRate(1)">あやふや</button><button class="alt" onclick="cardRate(0)">忘れていた</button></div>`;
+}
+/** 2 = remembered, 1 = unsure (counts as a guess: tomorrow), 0 = forgot. */
+function cardRate(k: number): void {
+  if (!Z.cur || Z.done) return;
+  if (k === 1) Z.cf = 'guess';
+  fin(k > 0, '');
+}
+
+/* the user's own explanation after a mistake (self-explanation) */
+const sxHtml = (ok: boolean, r: { x?: string }): string =>
+  ok
+    ? r.x
+      ? `<div class="mut" style="margin-bottom:8px">前に書いた自分の説明：${esc(r.x)}</div>`
+      : ''
+    : `<div style="margin-bottom:10px"><label class="mut">なぜその答えになるのか、自分の言葉で1行（任意。次に間違えたときに見返せます）<input id="sx" maxlength="120" value="${esc(r.x || '')}" placeholder="例：仕入は費用なので借方"></label><button class="x" onclick="sxSave()">メモする</button></div>`;
+function setX(id: string, v: string): void {
+  const r = S.q[id];
+  if (!r) return;
+  const t = v.trim().slice(0, 120);
+  if (t) r.x = t;
+  else delete r.x;
+  save();
+}
+function sxSave(): void {
+  const el = document.getElementById('sx') as HTMLInputElement | null;
+  if (!el || !Z.cur) return;
+  setX(Z.cur.id, el.value);
+  toast('説明をメモしました');
+}
+function keepSx(): void {
+  const el = document.getElementById('sx') as HTMLInputElement | null;
+  if (el && Z.cur && Z.done && el.value.trim() && el.value.trim() !== (S.q[Z.cur.id]?.x || '')) setX(Z.cur.id, el.value);
+}
+
+/* ---------------------------------------------- [app] bulk import (CSV / Anki) */
+
+/** Imported decks: category → count (questions whose id starts with "i"). */
+const impDecks = (): [string, number][] => {
+  const m: Record<string, number> = {};
+  S.custom.forEach((q) => {
+    if (q.id.startsWith('i')) m[q.cat] = (m[q.cat] || 0) + 1;
+  });
+  return Object.entries(m);
+};
+const vImport = (): string => {
+  const ds = impDecks();
+  return `<details class="card"><summary><b>問題をまとめて取り込む（CSV・Anki）</b></summary><p class="mut">1行に1問です。<br>・4択：問題, 選択肢1, 選択肢2, 選択肢3, 選択肢4, 正解の番号(1〜4), 解説<br>・カード：表（問題）, 裏（答え）<br>カンマかタブで区切ります。Anki のデッキは、パソコンの Anki で「ファイル → 書き出す → ノートをプレーンテキストで」書き出した .txt が使えます（.apkg はそのままでは読めません）。</p><label class="mut">分野名<input id="imC" maxlength="30" placeholder="例：簿記2級 仕訳（空ならファイル名）"></label><textarea id="imT" rows="4" placeholder="ここに貼り付けるか、ファイルを選んでください"></textarea><div class="row" style="margin-top:6px"><button onclick="impRun()">貼り付けた内容を取り込む</button><button class="alt" onclick="$('#imF').click()">ファイルを選ぶ</button><input id="imF" type="file" accept=".csv,.tsv,.txt,text/plain,text/csv" hidden onchange="impFile(this.files)"></div>${
+    ds.length
+      ? `<div style="margin-top:10px"><div class="mut">取り込んだ問題</div>${ds.map(([c, n], i) => `<div class="row sp" style="padding:4px 0"><span>${esc(c)}　${n}問</span><button class="x" onclick="impDel(${i})">削除</button></div>`).join('')}</div>`
+      : ''
+  }</details>`;
+};
+function impText(text: string, fallbackName: string): void {
+  const cat = (inputVal('imC').trim() || fallbackName || '取り込み').slice(0, 30),
+    r = importQuestions(text, cat);
+  if (!r.questions.length) return toast('取り込める問題がありませんでした。形式を確認してください');
+  const m = mergeQuestions(S.custom, r.questions);
+  S.custom = m.list;
+  const c = r.questions[0].cat;
+  if (!S.focus.includes(c)) S.focus = [c]; // practise the new deck next
+  save();
+  render();
+  toast(
+    `${m.added}問を取り込み、「${c}」を出題する分野にしました${m.added < r.questions.length ? `（${r.questions.length - m.added}問は取り込み済み）` : ''}${r.skipped ? `。${r.skipped}行は形式が合わないため飛ばしました` : ''}${r.truncated ? `。1回に取り込めるのは${IMPORT_MAX}問までです` : ''}`,
+  );
+}
+function impRun(): void {
+  const t = inputVal('imT');
+  if (!t.trim()) return toast('問題を貼り付けるか、ファイルを選んでください');
+  impText(t, '');
+}
+async function impFile(fl: FileList | null): Promise<void> {
+  const f = fl && fl[0],
+    inp = document.getElementById('imF') as HTMLInputElement | null;
+  if (!f) return;
+  if (inp) inp.value = '';
+  if (/\.(apkg|colpkg)$/i.test(f.name)) return toast('.apkg は読めません。Anki で「ノートをプレーンテキストで」書き出した .txt を選んでください');
+  if (f.size > 5_000_000) return toast('ファイルが大きすぎます（5MBまで）');
+  try {
+    impText(await f.text(), f.name.replace(/\.[^.]+$/, ''));
+  } catch {
+    toast('ファイルを読み込めませんでした');
+  }
+}
+function impDel(i: number): void {
+  const d = impDecks()[i];
+  if (!d || !confirm(`「${d[0]}」の${d[1]}問を削除しますか？（解いた記録も出題されなくなります）`)) return;
+  S.custom = S.custom.filter((q) => !(q.id.startsWith('i') && q.cat === d[0]));
+  S.focus = S.focus.filter((c) => c !== d[0]);
+  if (Z.cur && Z.cur.cat === d[0]) Z.cur = null;
+  save();
   render();
 }
 
@@ -1487,7 +1600,7 @@ const vReview = (): string => {
     n
       ? `<div class="row sp"><span class="big">${n}問</span><button class="squish" style="border-radius:12px" onclick="go('quiz')">復習する</button></div>`
       : '<p class="mut">今日復習する問題はありません。</p>'
-  }${tomorrow > 0 ? `<div class="mut">明日の復習 ${tomorrow}問</div>` : ''}<p class="mut">間違えた問題は、1日後・3日後・7日後・14日後・30日後に「問題」タブで優先して出題されます。</p>${
+  }${tomorrow > 0 ? `<div class="mut">明日の復習 ${tomorrow}問</div>` : ''}<p class="mut">解いた問題はすべて、忘れかけたころに「問題」タブで優先して出題されます。正解するたびに 3日 → 7日 → 14日 → 30日 → 60日 → 120日 → 240日と間隔が広がり、間違えると翌日からやり直しです。</p>${
     isNative()
       ? `<label class="row mut"><input type="checkbox" ${S.rvOn ? 'checked' : ''} onchange="rvSet('on',this.checked)">復習がある日に通知する</label>${S.rvOn ? `<label class="mut">通知の時刻<input type="time" value="${esc(S.rvTm)}" onchange="rvSet('tm',this.value)"></label>` : ''}`
       : ''
@@ -2459,12 +2572,9 @@ function selM(v: string): void {
   save();
   render();
 }
+// [app] A broken streak no longer shrinks the tree (no punishment): it just starts again.
 function drop(): void {
-  const l = lv(S.xp);
-  if (l > 0) {
-    S.xp = thr(l - 1);
-    toast('連続学習が途切れたため、木がLv.' + l + 'に下がりました');
-  }
+  toast('おかえりなさい。木はそのままです。今日からまた始めましょう');
 }
 function chkStreak(): void {
   if (!S.last) return;
@@ -3013,6 +3123,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     abortSess, tg, rm, addStep, addTodo, pMode, pTog, pNext, pRes, pSet, copySc, sugGo, sugNew, closePop, remF, remDel,
     remDay, remAdd, matAdd, matDel, spin, useW, calImport, calFile, kc, pdone, resched, chatSend, planGen, noteGo,
     noteDel, gset, selM, remGuide, addRem, tdqYes, tdqNo, doExport, doImport, rvSet,
+    qReveal, cardShow, cardRate, sxSave, impRun, impFile, impDel,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
     hOpen, obNext, obCat, obDone, nextGo,

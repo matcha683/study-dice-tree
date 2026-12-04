@@ -410,6 +410,57 @@ describe('Study Dice Tree engine', () => {
     expect(main().textContent).not.toContain('最後のバックアップから');
   });
 
+  it('multiple choice: recall first, then the choices; a mistake asks for a one-line explanation', () => {
+    _state().rcOff = false;
+    _state().focus = [];
+    g().go('quiz');
+    g().qSetup();
+    const z = (window as unknown as { Z: { cur: { id: string; a: number; k?: string } } }).Z;
+    if ((z.cur.k || 'mc') === 'mc') {
+      expect(document.getElementById('chs')?.hasAttribute('hidden')).toBe(true);
+      g().qReveal();
+      expect(document.getElementById('chs')?.hasAttribute('hidden')).toBe(false);
+      const id = z.cur.id;
+      click('#o' + (z.cur.a === 0 ? 1 : 0));
+      (document.getElementById('sx') as HTMLInputElement).value = '仕入は費用なので借方';
+      g().sxSave();
+      expect(_state().q[id].x).toBe('仕入は費用なので借方');
+    }
+  });
+
+  it('imports flashcards, practises them and deletes the deck', () => {
+    g().go('quiz');
+    (document.getElementById('imC') as HTMLInputElement).value = '英単語';
+    (document.getElementById('imT') as HTMLTextAreaElement).value = 'apple\tりんご\nbook\t本';
+    g().impRun();
+    expect(_state().custom.filter((q) => q.cat === '英単語')).toHaveLength(2);
+    expect(_state().focus).toEqual(['英単語']);
+    expect(main().textContent).toContain('英単語　2問');
+    g().qSetup();
+    expect(document.getElementById('qc')?.textContent).toContain('答えを見る');
+    g().cardShow();
+    expect(document.getElementById('cb')?.textContent).toMatch(/りんご|本/);
+    const z = (window as unknown as { Z: { cur: { id: string } } }).Z;
+    const id = z.cur.id;
+    g().cardRate(1); // あやふや → tomorrow
+    expect(_state().q[id].due).toBe(addDays(appDay(), 1));
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    g().impDel(0);
+    confirmSpy.mockRestore();
+    expect(_state().custom.filter((q) => q.cat === '英単語')).toHaveLength(0);
+    expect(_state().focus).toEqual([]);
+  });
+
+  it('a broken streak does not shrink the tree', () => {
+    const xp = _state().xp;
+    _state().last = addDays(appDay(), -5);
+    _state().dropped = '';
+    g().go('home');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(_state().xp).toBe(xp);
+    expect(_state().streak).toBe(0);
+  });
+
   it('weekly summary story and the pull-back guide are sent to React', () => {
     const got: string[] = [];
     window.addEventListener('sdt:story', (e) => got.push(String((e as CustomEvent).detail.slides.length)));

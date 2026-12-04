@@ -1,6 +1,7 @@
 // Pure logic of the new features: review schedule, physics, haptic mapping, backup format.
 import { describe, expect, it } from 'vitest';
-import { REVIEW_INTERVALS, addDays, applyReview, dueCount, isDue, type ReviewRecord } from '../src/features/review';
+import { REVIEW_INTERVALS, addDays, applyReview, dueCount, isDue, scheduleLegacy, type ReviewRecord } from '../src/features/review';
+import { cleanField, importQuestions, mergeQuestions, parseDelimited } from '../src/features/importQuestions';
 import { PRESS, PRESS_DEPTH, RELEASE, dampingRatio, squash, stepSpring } from '../src/features/physics';
 import { patternToSteps } from '../src/native/haptics';
 import { bezier, particleCount } from '../src/features/xpFx';
@@ -31,7 +32,7 @@ describe('review schedule', () => {
     expect(addDays('2027-02-27', 3)).toBe('2027-03-02');
   });
 
-  it('wrong → tomorrow, then 3 / 7 / 14 / 30 days, then graduates', () => {
+  it('wrong → tomorrow, then 3 / 7 / … / 240 days, and never graduates', () => {
     const r: ReviewRecord = { w: 1, m: false };
     applyReview(r, false, '2026-12-01');
     expect(r).toMatchObject({ n: 0, due: '2026-12-02' });
@@ -41,9 +42,9 @@ describe('review schedule', () => {
       expect(r.due).toBe(addDays(day, REVIEW_INTERVALS[i]));
       day = r.due as string;
     }
-    applyReview(r, true, day);
-    expect(r.due).toBeUndefined();
-    expect(isDue(r, '2030-01-01')).toBe(false);
+    applyReview(r, true, day); // stays at the longest interval
+    expect(r.due).toBe(addDays(day, 240));
+    expect(isDue(r, '2035-01-01')).toBe(true);
   });
 
   it('a correct answer before the due date changes nothing; a wrong one resets', () => {
@@ -54,10 +55,29 @@ describe('review schedule', () => {
     expect(r).toMatchObject({ n: 0, due: '2026-12-06' });
   });
 
-  it('never-missed questions are not reviewed', () => {
+  it('a first correct answer is scheduled too (3 days, or 7 when sure)', () => {
     const r: ReviewRecord = { w: 0, m: true };
     applyReview(r, true, '2026-12-01');
-    expect(r.due).toBeUndefined();
+    expect(r).toMatchObject({ n: 1, due: '2026-12-04' });
+    const s: ReviewRecord = { w: 0, m: false };
+    applyReview(s, true, '2026-12-01', 'sure');
+    expect(s).toMatchObject({ n: 2, due: '2026-12-08' });
+  });
+
+  it('gives old records without a date a spread-out schedule', () => {
+    const recs: Record<string, ReviewRecord> = {
+      a: { w: 0, m: true },
+      b: { w: 2, m: false },
+      c: { w: 1, m: true, n: 5 }, // finished the old 30-day schedule
+      d: { w: 1, m: false, n: 0, due: '2026-12-03' },
+    };
+    expect(scheduleLegacy(recs, '2026-12-01')).toBe(3);
+    expect(recs.a).toMatchObject({ n: 1, due: '2026-12-02' });
+    expect(recs.b).toMatchObject({ n: 0, due: '2026-12-03' });
+    expect(recs.c.n).toBe(4);
+    expect(recs.c.due! >= '2026-12-08').toBe(true);
+    expect(recs.d.due).toBe('2026-12-03'); // untouched
+    expect(scheduleLegacy(recs, '2026-12-01')).toBe(0); // runs once
   });
 
   it('counts due questions', () => {
@@ -273,5 +293,35 @@ describe('data safety (mirror and snapshots)', () => {
     expect(snapshotName('2026-12-05')).toBe('backup-20261205.json');
     const names = Array.from({ length: 9 }, (_, i) => `backup-202612${String(i + 1).padStart(2, '0')}.json`).concat(['other.txt']);
     expect(snapshotsToPrune(names)).toEqual(['backup-20261202.json', 'backup-20261201.json']);
+  });
+});
+
+describe('bulk import (CSV / Anki text)', () => {
+  it('parses quoted CSV fields', () => {
+    expect(parseDelimited('a,"b,c","say ""hi"""\r\nx,y,z', ',')).toEqual([
+      ['a', 'b,c', 'say "hi"'],
+      ['x', 'y', 'z'],
+    ]);
+  });
+  it('reads 4-choice rows and skips a header', () => {
+    const r = importQuestions('問題,1,2,3,4,正解,解説\n仕入は？,資産,負債,費用,収益,3,費用の勘定\n壊れた行', '簿記');
+    expect(r.questions).toHaveLength(1);
+    expect(r.questions[0]).toMatchObject({ k: 'mc', cat: '簿記', q: '仕入は？', c: ['資産', '負債', '費用', '収益'], a: 2, e: '費用の勘定' });
+    expect(r.skipped).toBe(1);
+  });
+  it('reads an Anki plain-text export as flashcards', () => {
+    const anki = '#separator:tab\n#html:true\napple\t<b>りんご</b><br>名詞\ttag1\n"two\tlines"\tback';
+    const r = importQuestions(anki, '英単語');
+    expect(r.questions[0]).toMatchObject({ k: 'card', q: 'apple', back: 'りんご\n名詞' });
+    expect(r.questions[1]).toMatchObject({ q: 'two\tlines', back: 'back' });
+  });
+  it('cleans HTML and sound tags', () => {
+    expect(cleanField('A&nbsp;&amp;&lt;B&gt;<div>x</div>[sound:a.mp3]')).toBe('A &<B>x');
+  });
+  it('does not duplicate a re-imported file', () => {
+    const a = importQuestions('表,裏\nQ1,A1\nQ2,A2', 'デッキ').questions;
+    const m1 = mergeQuestions([], a);
+    const m2 = mergeQuestions(m1.list, importQuestions('Q1,A1\nQ3,A3', 'デッキ').questions);
+    expect([m1.added, m2.added, m2.list.length]).toEqual([2, 1, 3]);
   });
 });

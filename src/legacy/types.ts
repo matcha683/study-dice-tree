@@ -4,7 +4,8 @@
 
 export type TabId = 'home' | 'goal' | 'pomo' | 'mat' | 'plan' | 'note' | 'quiz' | 'dice' | 'log';
 export type DiceMode = 'time' | 'page' | 'quiz';
-export type QuestionKind = 'mc' | 'img' | 'num' | 'table' | 'order';
+/** [app] 'card' = flashcard (recall the answer, then rate yourself) */
+export type QuestionKind = 'mc' | 'img' | 'num' | 'table' | 'order' | 'card';
 
 export interface TableBlank {
   b: string;
@@ -30,6 +31,8 @@ export interface Question {
   head?: string[];
   rows?: TableCell[][];
   items?: string[];
+  /** [app] answer side of a flashcard (k = 'card') */
+  back?: string;
 }
 
 export interface QRecord {
@@ -39,6 +42,8 @@ export interface QRecord {
   n?: number;
   /** [app] next review date YYYY-MM-DD */
   due?: string;
+  /** [app] the user's own one-line explanation after a mistake */
+  x?: string;
 }
 
 export interface LogEntry {
@@ -267,5 +272,7 @@ export interface AppState {
   bk?: string;
   /** [app] day of the last automatic snapshot in Files */
   snap?: string;
+  /** [app] hide the choices until the user has recalled an answer (default on) */
+  rcOff?: boolean;
   ts?: number;
 }
