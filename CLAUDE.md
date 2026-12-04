@@ -22,6 +22,7 @@ src/native/timerNotifications.ts  タイマー終了のローカル通知（iOS�
 src/native/studyReminderNotifications.ts  学習リマインダーを毎週の通知として登録
 src/native/haptics.ts          振動（iOSは navigator.vibrate 非対応のため Capacitor Haptics で再現）
 src/native/backup.ts           データのバックアップ（iOS: 共有シート / Web: ダウンロード）と復元時の検証
+src/native/durable.ts          データの二重化（Preferences への複製と復旧）と「ファイル」Appへの毎日の自動保存（7日分）
 src/features/review.ts         間違えた問題の復習スケジュール（1→3→7→14→30日）。純粋関数
 src/features/physics.ts        バネ・重力の物理演出（面積保存のつぶれ、`.squish` ボタン、結果の落下）
 src/features/xpFx.ts           経験値バーに吸い込まれる光の粒（パーティクル）
@@ -96,7 +97,17 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
   離れなかったら葉（`S.lf`）とボーナス経験値を与えるだけ。木を枯らす・経験値を減らすなどの罰は入れない。
 - **自信度**: 回答前の「確実／たぶん／勘」（任意）。確実で不正解→当日もう一度、勘で正解→翌日（`applyReview` の第4引数）。
 - **週のまとめ**: 新しい週の最初の起動時に先週分を表示（`S.wk`）。他人との比較・ランキングは入れない。共有は本人の操作でのみ。
-- **新しい保存項目（集中機能）**: `fr` `box` `lf` `wk` `wd` `rtOff` `rfOff` `fsc` `amb`、ログの `in` `fc` `lv` `rc` `h`。すべて省略可能。
+- **データの安全**: `store()` は Preferences にも複製する（`mirrorState`）。起動時に localStorage が空・破損なら
+  `recoverState()` で複製から戻す。複製への書き込みは復旧チェックが終わるまで保留する（空の状態で上書きしないため）。
+  毎日1回 Documents/StudyDiceTree に自動保存（Info.plist の UIFileSharingEnabled で「ファイル」Appから見える）。
+  どちらもアプリ削除では消えるので、14日バックアップしていなければホームで知らせる（`S.bk`）。
+- **ポップアップは起動1回につき1つ**: `launchPop()` が 初回設定 → 先週のまとめ → 今日の教材 の順に1つだけ出す。
+  入力中のポップアップ（ふり返りなど）は他のもので置き換えない（リマインダーはトーストにする）。
+- **ホーム**: 最上部に「次にやること」を1つだけ（`nextStep()`：集中中 → 復習 → 今日の教材 → 2分だけ → 1問だけ）。
+  ほかのカードは `hSec()` で折りたたむ。新規ユーザーは3ステップの初回設定（`S.ob`。既存ユーザーは自動で完了扱い）。
+- **数字は事実だけ**: 「合格予測率」は廃止し、直近20問の正答率（`S.ra`）と解いた問題数を出す。
+- **控えめに**: 準備のチェックリストは初回だけ（`S.rtSeen`）。離脱時の通知は設定でオンにした人だけ（`S.awOn`）。
+- **新しい保存項目（集中機能）**: `fr` `box` `lf` `wk` `wd` `rtOff` `rfOff` `fsc` `amb` `ob` `awOn` `rtSeen` `ra` `bk` `snap`、ログの `in` `fc` `lv` `rc` `h`。すべて省略可能。
 - **新しい保存項目**: `hx` `tdq` `rvOn` `rvTm`、問題記録の `n` `due`。どれも省略可能で、古いデータもそのまま読める。
 
 ### ネイティブ機能（続き）

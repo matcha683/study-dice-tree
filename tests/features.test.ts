@@ -254,3 +254,24 @@ describe('links, notification taps and the card', () => {
     expect(s).not.toContain('width="5"');
   });
 });
+
+import { shouldRestore, snapshotName, snapshotsToPrune } from '../src/native/durable';
+
+describe('data safety (mirror and snapshots)', () => {
+  const real = JSON.stringify({ xp: 120, logs: [{ d: '2026-12-01' }], ts: 5 });
+  const empty = JSON.stringify({ xp: 0, logs: [], ts: 9 });
+  it('restores from the mirror only when localStorage lost the data', () => {
+    expect(shouldRestore(null, real)).toBe(true); // wiped
+    expect(shouldRestore('{broken', real)).toBe(true); // corrupt
+    expect(shouldRestore(empty, real)).toBe(true); // started fresh after a wipe
+    expect(shouldRestore(real, real)).toBe(false); // normal case
+    expect(shouldRestore(real, empty)).toBe(false); // never overwrite real data
+    expect(shouldRestore(null, null)).toBe(false); // first launch
+    expect(shouldRestore(null, empty)).toBe(false);
+  });
+  it('names daily snapshots and keeps the newest 7', () => {
+    expect(snapshotName('2026-12-05')).toBe('backup-20261205.json');
+    const names = Array.from({ length: 9 }, (_, i) => `backup-202612${String(i + 1).padStart(2, '0')}.json`).concat(['other.txt']);
+    expect(snapshotsToPrune(names)).toEqual(['backup-20261202.json', 'backup-20261201.json']);
+  });
+});

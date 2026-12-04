@@ -255,5 +255,17 @@ export interface AppState {
   fsc?: string;
   /** [app] ambient sound during focus: '' | rain | wave | fire | brown */
   amb?: string;
+  /** [app] first-run setup done (existing users are marked done automatically) */
+  ob?: boolean;
+  /** [app] notify once when leaving during focus (opt-in) */
+  awOn?: boolean;
+  /** [app] the ritual checklist was shown once */
+  rtSeen?: boolean;
+  /** [app] last answers, 1 = correct (for 直近の正答率) */
+  ra?: number[];
+  /** [app] day the last backup was saved outside the app */
+  bk?: string;
+  /** [app] day of the last automatic snapshot in Files */
+  snap?: string;
   ts?: number;
 }

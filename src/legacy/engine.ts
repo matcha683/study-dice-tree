@@ -30,6 +30,7 @@ import {
   AWAY_NOTICE_DELAY_SEC, SHORTCUT_GRACE_MS, markHidden, markVisible, newRun, studyDaysInWeek, undoLeave, unharmedBonus, weekSummary,
   type WeekSummary,
 } from '../features/focus';
+import { BACKUP_REMIND_DAYS, flushMirror, mirrorState, recoverState, writeSnapshot } from '../native/durable';
 import { cancelAwayNotice, listenAppEvents, scheduleAwayNotice, type AppLink, type NotificationTap } from '../native/appEvents';
 import { AMBIENT_LABEL, isAmbientKind, pauseAmbient, startAmbient, stopAmbient } from '../features/ambient';
 import { CARD_STYLES, isCardStyle, renderCard, type CardData, type CardStyle } from '../features/shareCard';
@@ -72,6 +73,10 @@ const def = (): AppState => ({
   rfOff: false,
   fsc: '',
   amb: '',
+  ob: false,
+  awOn: false,
+  rtSeen: false,
+  ra: [],
 });
 
 let S: AppState;
@@ -99,6 +104,10 @@ function fix(): void {
     if (typeof S.fr.last !== 'number') delete S.fr.last;
   }
   S.box = S.box.filter((b): b is string => typeof b === 'string');
+  // [app] people who already use the app skip the first-run setup
+  if (!S.ob && (S.logs.length || S.xp > 0 || S.mat.length || S.tot)) S.ob = true;
+  if (!Array.isArray(S.ra)) S.ra = [];
+  S.ra = S.ra.filter((x) => x === 0 || x === 1).slice(-RECENT_N);
   S.logs.forEach((L) => {
     if (L.lv !== undefined && typeof L.lv !== 'number') delete L.lv;
     if (L.fc !== undefined && typeof L.fc !== 'number') delete L.fc;
@@ -115,12 +124,19 @@ const setSt = (t: string): void => {
   const e = document.getElementById('sy');
   if (e) e.textContent = t;
 };
+let storeWarned = false;
 const store = (): void => {
+  const json = JSON.stringify(S);
   try {
-    localStorage.setItem('sdt', JSON.stringify(S));
+    localStorage.setItem('sdt', json);
   } catch {
-    /* storage full / private mode */
+    // [app] storage full / private mode: tell the user once (the mirror below may still work)
+    if (!storeWarned) {
+      storeWarned = true;
+      setTimeout(() => toast('データを保存できませんでした。「記録」タブからバックアップを保存してください'), 0);
+    }
   }
+  mirrorState(json); // [app] second copy outside WebKit (iOS)
 };
 const save = (): void => {
   S.ts = Date.now();
@@ -216,11 +232,22 @@ const lv = (x: number): number => {
 const isM = (q: Question): boolean => !!(S.q[q.id] && S.q[q.id].m);
 const pool = (): Question[] => BASE.concat(EXTRA, S.custom); // [app] EXTRA: 簿記・基本情報・AI・統計
 const cats = (): string[] => [...new Set(pool().map((q) => q.cat))];
-const pred = (): number => {
-  const a = pool(),
-    cov = a.filter((q) => S.q[q.id] && S.q[q.id].m).length / a.length,
-    acc = S.tot ? S.cor / S.tot : 0;
-  return Math.round((acc * 0.4 + cov * 0.6) * 1000) / 10;
+// [app] Facts instead of the old 合格予測率 (it mixed every subject and counted one correct answer as mastered).
+const RECENT_N = 20;
+/** Accuracy of the last RECENT_N answers, or null before any answer. */
+const recentAcc = (): { pct: number; n: number } | null => {
+  const r = S.ra || [];
+  return r.length ? { pct: Math.round((r.reduce((a, b) => a + b, 0) / r.length) * 100), n: r.length } : null;
+};
+const accText = (): string => {
+  const a = recentAcc();
+  return a ? `${a.pct}%` : '―';
+};
+/** Questions answered at least once / all questions in the selected subjects. */
+const solvedText = (): string => {
+  let P = pool();
+  if (S.focus.length) P = P.filter((q) => S.focus.includes(q.cat)) || P;
+  return `${P.filter((q) => S.q[q.id]).length}/${P.length}問`;
 };
 
 function touch(): void {
@@ -466,13 +493,14 @@ function vHome(): string {
   const X = Math.min(S.hx, S.xp),
     l = lv(X),
     ex = S.exam ? gap(S.exam, day()) : null;
-  return `<h1>ホーム</h1>${vQuick()}<div class="card" style="position:relative"><div id="hxTree">${tree(l)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div>${S.lf ? `<div class="mut" style="text-align:center">集めた葉 ${S.lf}枚（アプリを離れずに集中できた回数）</div>` : ''}<div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
-<div class="card"><div class="stats"><div><span class="mut">連続学習</span><b>${S.streak}日</b></div><div><span class="mut">フリーズ</span><b>${S.fz}</b></div><div><span class="mut">試験まで</span><b>${ex === null ? '未設定' : ex >= 0 ? ex + '日' : '終了'}</b></div><div><span class="mut">合格予測率</span><b>${pred()}%</b></div><div><span class="mut">今週の勉強日</span><b>${studyDaysInWeek(S.dm, wkKey())}/${S.wd}日</b></div></div>
-<p class="mut">120分勉強するごとにフリーズを1つ獲得します。1日休んでも連続記録を保てます。1日の区切りは朝4時です（深夜0〜4時の勉強は前の日に記録されます）。</p><label class="mut">週の目標（勉強する日数）<select onchange="wdSet(this.value)">${[1, 2, 3, 4, 5, 6, 7].map((k) => `<option value="${k}" ${S.wd === k ? 'selected' : ''}>週${k}日</option>`).join('')}</select></label><div style="margin:6px 0 12px"><button class="alt" onclick="openSug(false)">今日やることを提案してもらう</button></div><label class="mut">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label></div>
-${calRecs().length ? `<div class="card"><h2>カレンダーからのおすすめ</h2>${calRecs().slice(0, 3).map((r) => `<div style="padding:4px 0">${esc(r)}</div>`).join('')}</div>` : ''}<div class="card">${vMs()}</div>
+  return `<h1>ホーム</h1>${vNext()}<div class="card" style="position:relative"><div id="hxTree">${tree(l)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div>${S.lf ? `<div class="mut" style="text-align:center">集めた葉 ${S.lf}枚（アプリを離れずに集中できた回数）</div>` : ''}<div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
+<div class="card"><div class="stats"><div><span class="mut">今週の勉強日</span><b>${studyDaysInWeek(S.dm, wkKey())}/${S.wd}日</b></div><div><span class="mut">連続学習</span><b>${S.streak}日</b></div><div><span class="mut">試験まで</span><b>${ex === null ? '未設定' : ex >= 0 ? ex + '日' : '終了'}</b></div><div><span class="mut">直近の正答率</span><b>${accText()}</b></div><div><span class="mut">解いた問題</span><b>${solvedText()}</b></div></div>
+${hSec('set', '目標と設定', `<p class="mut">フリーズ ${S.fz}個。120分勉強するごとに1つ獲得し、1日休んでも連続記録を保てます。1日の区切りは朝4時です（深夜0〜4時の勉強は前の日に記録されます）。</p><label class="mut">週の目標（勉強する日数）<select onchange="wdSet(this.value)">${[1, 2, 3, 4, 5, 6, 7].map((k) => `<option value="${k}" ${S.wd === k ? 'selected' : ''}>週${k}日</option>`).join('')}</select></label><div style="margin:6px 0 12px"><button class="alt" onclick="openSug(false)">今日やることを提案してもらう</button></div><label class="mut">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label>`)}</div>
+${calRecs().length ? `<div class="card"><h2>カレンダーからのおすすめ</h2>${calRecs().slice(0, 3).map((r) => `<div style="padding:4px 0">${esc(r)}</div>`).join('')}</div>` : ''}
 <div class="card">${vReview()}</div>
-<div class="card">${vRem()}</div>
-<div class="card">${vTree()}</div>`;
+<div class="card">${hSec('ms', 'マイルストーンと今日の目標', vMs())}</div>
+<div class="card">${hSec('rem', `学習リマインダー（${S.rem.filter((r) => r.on).length}件）`, vRem())}</div>
+<div class="card">${hSec('tree', '分野別の学習内容', vTree())}</div>`;
 }
 
 /* -------------------------------------------------------------- quiz tab */
@@ -625,7 +653,6 @@ function fin(ok: boolean, extra: string): void {
   Z.done = true;
   const q = Z.cur,
     sec = Math.min(90, (Date.now() - Z.t0) / 1000),
-    b = pred(),
     r = (S.q[q.id] = S.q[q.id] || { w: 0, m: false });
   let bonus = 0,
     msg = '';
@@ -660,9 +687,10 @@ function fin(ok: boolean, extra: string): void {
   if (ok && Z.cf === 'guess') msg += '<div class="mut">勘で当たった問題は、明日もう一度出します。</div>';
   syncReview();
   addXp(sec / 60, bonus, q.cat);
-  const a = pred(),
-    d = Math.round((a - b) * 10) / 10;
-  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>　合格予測率 ${a}%（${d >= 0 ? '+' : ''}${d}%）<p class="mut">${extra || ''}${esc(q.e || '')}${nextLabel(r) ? `<br>${nextLabel(r)}` : ''}</p><button onclick="qSetup()">次の問題（↑スワイプ / →キー）</button>${Z.one ? '<button class="alt" onclick="oneStop()" style="margin-left:8px">ここでやめる</button>' : ''}</div>`;
+  S.ra = [...(S.ra || []), ok ? 1 : 0].slice(-RECENT_N);
+  save();
+  const ra = recentAcc();
+  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>${ra ? `　直近${ra.n}問の正答率 ${ra.pct}%` : ''}<p class="mut">${extra || ''}${esc(q.e || '')}${nextLabel(r) ? `<br>${nextLabel(r)}` : ''}</p><button onclick="qSetup()">次の問題（↑スワイプ / →キー）</button>${Z.one ? '<button class="alt" onclick="oneStop()" style="margin-left:8px">ここでやめる</button>' : ''}</div>`;
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- validates untrusted AI JSON
 function norm(r: any): Question | null {
@@ -1491,13 +1519,10 @@ function syncReview(): void {
 /* ------------------------------------------ [app] today's material prompt */
 
 /** Once a day on launch: 「今日の教材は決まっていますか？」 */
-function askMaterial(tries = 0): void {
+function askMaterial(): void {
   const t = day();
   if (S.tdq === t || S.sess || S.pm.run) return;
-  if (document.getElementById('pop')) {
-    if (tries < 5) setTimeout(() => askMaterial(tries + 1), 2000);
-    return;
-  }
+  if (document.getElementById('pop')) return; // one pop at a time: asked on the next launch instead
   S.tdq = t;
   save();
   popBox(
@@ -1532,10 +1557,15 @@ function tdqNo(): void {
 const vBackup = (): string =>
   `<div class="card"><h2>データのバックアップ</h2><p class="mut">勉強の記録はこの端末の中だけに保存されています。アプリを削除したり、入れ直しに失敗したりすると消えてしまうので、ときどきバックアップを保存してください。${
     isNative() ? '保存するときは、共有メニューの「"ファイル"に保存」を選びます（iCloud Drive がおすすめです）。' : ''
-  }</p><div class="row"><button class="squish" style="border-radius:12px" onclick="doExport()">バックアップを保存</button><button class="alt" onclick="$('#bkf').click()">バックアップから復元</button><input id="bkf" type="file" accept="application/json,.json" hidden onchange="doImport(this.files)"></div></div>`;
+  }${isNative() ? '<br>このiPhoneの中にも毎日自動で保存しています（「ファイル」App → このiPhone内 → Study Dice Tree。7日分）。ただし、アプリを削除するとこれも消えるので、iCloud Drive への保存が安心です。' : ''}${S.bk ? `<br>最後にバックアップを保存した日：${dl(S.bk)}` : ''}</p><div class="row"><button class="squish" style="border-radius:12px" onclick="doExport()">バックアップを保存</button><button class="alt" onclick="$('#bkf').click()">バックアップから復元</button><input id="bkf" type="file" accept="application/json,.json" hidden onchange="doImport(this.files)"></div></div>`;
 async function doExport(): Promise<void> {
   try {
     const r = await exportBackup(makeBackup(S, FIRED));
+    if (r !== 'cancelled') {
+      S.bk = day(); // [app] for the backup reminder
+      save();
+      render();
+    }
     if (r === 'shared') toast('バックアップを保存しました');
     else if (r === 'downloaded') toast('バックアップをダウンロードしました');
   } catch {
@@ -1611,7 +1641,7 @@ const takeSkipSc = (): boolean => {
 const RITUAL_CHECKS = ['スマホの通知を切った（集中モード・おやすみモード）', 'SNSのアプリを閉じた', '水と筆記用具を用意した'];
 function openRitual(kind: 'pomo' | 'dice'): void {
   popBox(`<div class="mut">集中の準備（10秒）</div><div class="big" style="margin:6px 0">この時間で、何をやりますか？</div><input id="rtIn" maxlength="60" placeholder="例：仕訳を10問／教科書 p.30〜35">
-<div class="mut" style="margin:12px 0 4px">できたらチェック（任意）</div>${RITUAL_CHECKS.map((t) => `<label class="row"><input type="checkbox">${t}</label>`).join('')}
+${S.rtSeen ? '' : `<div class="mut" style="margin:12px 0 4px">できたらチェック（任意。この確認は初回だけです）</div>${RITUAL_CHECKS.map((t) => `<label class="row"><input type="checkbox">${t}</label>`).join('')}`}
 ${S.fsc ? `<label class="row" style="margin-top:6px"><input type="checkbox" id="rtFm" checked>iPhoneの集中モードもオンにする（ショートカット「${esc(S.fsc)}」）</label>` : ''}
 <label class="row mut" style="margin-top:6px"><input type="checkbox" id="rtOff">次からこの準備を省略する</label>
 <div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="rtGo('${kind}')">始める</button><button class="alt" onclick="closePop()">やめる</button></div>`);
@@ -1619,6 +1649,7 @@ ${S.fsc ? `<label class="row" style="margin-top:6px"><input type="checkbox" id="
 function rtGo(kind: string): void {
   const now = Date.now();
   if (checked('rtOff')) S.rtOff = true;
+  S.rtSeen = true;
   S.fr = newRun(inputVal('rtIn'), now);
   if (checked('rtFm') && S.fsc) {
     S.fr.ig = now + SHORTCUT_GRACE_MS; // the shortcut switches apps: not a leave
@@ -1639,14 +1670,13 @@ function focusHidden(): void {
   const now = Date.now();
   markHidden(S.fr, now);
   store();
-  if (S.fr.ig && now < S.fr.ig) return;
+  if (!S.awOn || (S.fr.ig && now < S.fr.ig)) return; // the notice is opt-in
   const left = minutesLeft(now);
   void scheduleAwayNotice(now + AWAY_NOTICE_DELAY_SEC * 1000, left ? `あと${left}分です。木が待っています。` : '木が待っています。戻って続けましょう。');
 }
 function focusVisible(): void {
   void cancelAwayNotice();
   if (S.fr && focusing()) pauseAmbient(false);
-  setTimeout(wrapCheck, 1500); // a new week may have started while away
   if (!S.fr || S.fr.la === undefined) return;
   // Locked the phone and studied on paper until the timer ended: that is not leaving.
   if (minutesLeft() === 0) S.fr.ig = Math.max(S.fr.ig || 0, Date.now());
@@ -1717,6 +1747,7 @@ const vFocusSettings = (): string =>
   `<details class="card"><summary><b>集中のサポート（SNSから戻す設定など）</b></summary>
 <label class="row" style="margin-top:8px"><input type="checkbox" ${S.rtOff ? '' : 'checked'} onchange="S.rtOff=!this.checked;save()">開始前に10秒の準備（やることを一言）</label>
 <label class="row"><input type="checkbox" ${S.rfOff ? '' : 'checked'} onchange="S.rfOff=!this.checked;save()">終わったら30秒ふり返る</label>
+<label class="row"><input type="checkbox" ${S.awOn ? 'checked' : ''} onchange="S.awOn=this.checked;save()">集中中にアプリを離れたら、1回だけ通知する</label>
 <label class="mut">集中モードをオンにするショートカット名（任意）<input value="${esc(S.fsc || '')}" placeholder="例：勉強集中モード" onchange="S.fsc=this.value.trim();save()"></label>
 <p class="mut">名前を入れると、開始前の準備で iPhone の集中モードもオンにできます。作り方は下のガイドにあります。</p>
 <button class="alt" onclick="pbGuide()">SNSを開いたら、このアプリに戻す設定</button></details>`;
@@ -1828,8 +1859,6 @@ function oneStop(): void {
   toast('1問できました。その一歩がえらいです');
   go('home');
 }
-const vQuick = (): string =>
-  `<div class="card"><div class="row" style="gap:10px"><button class="squish" style="flex:1;border-radius:14px;padding:14px 8px" onclick="qk2()">2分だけやる</button><button class="squish alt" style="flex:1;border-radius:14px;padding:14px 8px" onclick="qk1()">1問だけ解く</button></div><div class="mut" style="margin-top:6px">やる気が出ないときは、まず2分だけ。始めると続けやすくなります。</div></div>`;
 function quickPop(): void {
   popBox(
     `<div class="mut">勉強の時間です</div><div class="big" style="margin:6px 0">まずは小さく始めましょう</div><p class="mut">2分だけ、または1問だけでOKです。</p><div class="row"><button class="squish" style="border-radius:12px" onclick="qk2()">2分だけやる</button><button class="alt" onclick="qk1()">1問だけ解く</button></div><div style="margin-top:10px"><button class="x" onclick="closePop()">あとで</button></div>`,
@@ -1881,17 +1910,31 @@ function wdSet(v: string): void {
 
 /* weekly summary (story) */
 let wrapTries = 0;
-function wrapCheck(): void {
+/** Show last week's summary once per week. True when it was shown (or will be shortly). */
+function wrapCheck(): boolean {
   const cur = wkKey();
-  if (S.wk === cur) return;
+  if (S.wk === cur) return false;
   if (focusing() || document.getElementById('pop')) {
     if (wrapTries++ < 5) setTimeout(wrapCheck, 4000);
-    return;
+    return true;
   }
   S.wk = cur;
   save();
   const w = weekSummary(S.agg, S.logs, addDays(cur, -7));
-  if (w.total > 0 || w.prev > 0) showWrap(w);
+  if (!(w.total > 0 || w.prev > 0)) return false;
+  showWrap(w);
+  return true;
+}
+/**
+ * [app] At most one pop each time the app is opened, in this order:
+ * first-run setup → last week's summary → today's material. The rest waits for the next open.
+ * (A reminder that is due right now is shown first by chkRem and takes the slot.)
+ */
+function launchPop(): void {
+  if (focusing() || document.getElementById('pop')) return;
+  if (!S.ob) return openOnboard();
+  if (wrapCheck()) return;
+  askMaterial();
 }
 function wrapShow(): void {
   showWrap(weekSummary(S.agg, S.logs, addDays(wkKey(), -7)));
@@ -1971,6 +2014,135 @@ function onNotificationTap(t: NotificationTap): void {
   else if (t === 'reminder') quickPop();
 }
 
+/* --------------------------------------- [app] home: next step and sections */
+
+/** Which collapsible home sections are open (kept while the app runs). */
+const HO: Record<string, boolean> = {};
+const hSec = (k: string, title: string, body: string): string =>
+  `<details ${HO[k] ? 'open' : ''} ontoggle="hOpen('${k}',this.open)"><summary><b>${title}</b></summary>${body}</details>`;
+function hOpen(k: string, open: boolean): void {
+  HO[k] = open;
+}
+
+interface NextStep {
+  kicker: string;
+  title: string;
+  sub: string;
+  btn: string;
+  act: 'focus' | 'review' | 'pomo' | 'quick' | 'one';
+}
+/** The one thing to do now (review first: forgetting does not wait). */
+function nextStep(): NextStep {
+  if (focusing()) return { kicker: '集中タイム中', title: S.fr && S.fr.in ? S.fr.in : '集中を続けましょう', sub: '', btn: '集中に戻る', act: 'focus' };
+  const n = rvDue(),
+    min = Math.round(S.dm[day()] || 0),
+    m = S.mat.find((x) => x.id === S.sel.m);
+  if (n) return { kicker: '次にやること', title: `復習 ${n}問`, sub: '忘れかけた今が、思い出しどきです。', btn: '復習を始める', act: 'review' };
+  if (!min && m) return { kicker: '次にやること', title: `${mLabel(m)}を${S.pm.w}分`, sub: '今日の教材です。集中タイムで始めましょう。', btn: '集中タイムを始める', act: 'pomo' };
+  if (!min) return { kicker: '次にやること', title: 'まずは2分だけ', sub: '始めてしまえば、続けやすくなります。', btn: '2分だけやる', act: 'quick' };
+  return { kicker: `今日は${min}分勉強しました`, title: 'もう1問だけ解く？', sub: '思い出す練習は、短くても効果があります。', btn: '1問だけ解く', act: 'one' };
+}
+const bkDue = (): boolean => S.logs.length > 0 && (!S.bk || gap(day(), S.bk) >= BACKUP_REMIND_DAYS);
+function vNext(): string {
+  const x = nextStep();
+  return `<div class="card" style="border:2px solid var(--ac)"><div class="mut">${esc(x.kicker)}</div><div class="big" style="margin:4px 0">${esc(x.title)}</div>${x.sub ? `<div class="mut">${x.sub}</div>` : ''}<button class="squish" style="width:100%;border-radius:14px;padding:14px 8px;margin-top:10px" onclick="nextGo('${x.act}')">${x.btn}</button>${
+    x.act === 'focus' ? '' : `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><span class="mut">ほかには：</span><button class="x" onclick="qk2()">2分だけやる</button><button class="x" onclick="qk1()">1問だけ解く</button><button class="x" onclick="go('dice')">サイコロで決める</button></div>`
+  }${bkDue() ? `<div class="mut" style="margin-top:10px;border-top:1px solid var(--bd);padding-top:8px">${S.bk ? `最後のバックアップから${gap(day(), S.bk)}日たちました。` : 'まだバックアップを保存していません。'}<button class="x" onclick="doExport()">バックアップを保存</button></div>` : ''}</div>`;
+}
+function nextGo(a: string): void {
+  if (a === 'focus') return go(S.sess ? 'dice' : 'pomo');
+  if (a === 'review') return go('quiz');
+  if (a === 'pomo') return go('pomo');
+  if (a === 'one') return qk1();
+  qk2();
+}
+
+/* ---------------------------------------------- [app] first-run setup (3 steps) */
+
+let obCats: string[] = [];
+let obStep = 1;
+function openOnboard(): void {
+  obStep = 1;
+  obCats = [];
+  obShow();
+}
+function obShow(): void {
+  const cs = cats(),
+    dots = `<div class="mut">はじめての設定 ${obStep}/3</div>`;
+  if (obStep === 1)
+    return popBox(
+      `${dots}<div class="big" style="margin:6px 0">何の勉強をしますか？</div><p class="mut">問題タブで出す分野です（あとで変えられます）。</p><div>${cs
+        .map((c, i) => `<button class="tg ${obCats.includes(c) ? 'on' : ''}" style="margin:2px" onclick="obCat(${i})">${esc(c)}</button>`)
+        .join('')}</div><label class="mut" style="display:block;margin-top:10px">試験日（決まっていれば）<input type="date" id="obEx" value="${S.exam}"></label><div class="row" style="margin-top:14px"><button onclick="obNext(2)">次へ</button><button class="x" onclick="obDone(false)">あとで</button></div>`,
+      true,
+    );
+  if (obStep === 2)
+    return popBox(
+      `${dots}<div class="big" style="margin:6px 0">いつ勉強しますか？</div><p class="mut">「〇〇したら勉強する」と決めておくと、続けやすくなります。その時刻に通知します。</p><select id="obW">${TRIG.map((t) => `<option>${t}</option>`).join('')}</select><label class="mut" style="display:block;margin-top:8px">通知する時刻<input type="time" id="obTm" value="21:00"></label><div class="row" style="margin-top:14px"><button onclick="obNext(3)">次へ</button><button class="alt" onclick="obNext(-3)">通知はいらない</button></div>`,
+      true,
+    );
+  popBox(
+    `${dots}<div class="big" style="margin:6px 0">準備ができました</div><p class="mut">まずは1問だけ解いてみましょう。間違えた問題は、忘れかけたころに自動で復習に出てきます。</p><div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="obDone(true)">1問だけ解いてみる</button><button class="alt" onclick="obDone(false)">ホームを見る</button></div>`,
+    true,
+  );
+}
+function obCat(i: number): void {
+  const c = cats()[i];
+  if (!c) return;
+  obCats = obCats.includes(c) ? obCats.filter((x) => x !== c) : [...obCats, c];
+  obShow();
+}
+/** Go to a step; a negative step skips creating the reminder. */
+function obNext(step: number): void {
+  if (obStep === 1) {
+    const ex = inputVal('obEx');
+    if (ex) S.exam = ex;
+    S.focus = [...obCats];
+  }
+  if (obStep === 2 && step > 0) {
+    const w = inputVal('obW') || TRIG[0],
+      tm = inputVal('obTm') || '21:00';
+    S.rem = [...S.rem, { id: Date.now(), on: true, l: w.replace(/に$|たら$|のあと$/, ''), tm, dy: [0, 1, 2, 3, 4, 5, 6], m: `${w}、問題を1問だけ解く。` }];
+    syncRem();
+  }
+  save();
+  obStep = Math.abs(step);
+  obShow();
+}
+function obDone(quiz: boolean): void {
+  S.ob = true;
+  save();
+  closePop();
+  if (quiz) qk1();
+  else render();
+}
+
+/* ------------------------------------------------ [app] data safety */
+
+/** Replace the state with the mirrored copy (WebKit lost localStorage). */
+function restoreFrom(raw: string | null): void {
+  if (!raw) return;
+  try {
+    S = Object.assign(def(), JSON.parse(raw));
+  } catch {
+    return;
+  }
+  fix();
+  store();
+  render();
+  toast('保存データが見つからなかったため、予備のコピーから記録を戻しました');
+}
+/** Once a day, write a snapshot to Files (iOS). */
+function snapDaily(): void {
+  const t = day();
+  if (S.snap === t || !S.logs.length) return;
+  void writeSnapshot(t, JSON.stringify(makeBackup(S, FIRED))).then((ok) => {
+    if (!ok) return;
+    S.snap = t;
+    store();
+  });
+}
+
 /* -------------------------------------------------------- [app] reminders */
 
 function remGuide(): void {
@@ -2023,7 +2195,8 @@ function sugCtx(): Record<string, unknown> {
     単元別の克服状況: Object.fromEntries(Object.entries(sub).slice(0, 30)),
     最近記録した学習内容: S.topics.slice(-8).map((x) => x.cat + '/' + x.sub + '/' + x.t),
     出題分野: S.focus,
-    合格予測率: pred(),
+    直近の正答率: accText(),
+    解いた問題: solvedText(),
     レベル: lv(S.xp) + 1,
   };
 }
@@ -2189,6 +2362,11 @@ function chkRem(): void {
   }
 }
 function fireRem(r: (typeof S.rem)[number]): void {
+  if (document.getElementById('pop')) {
+    toast(r.m); // [app] do not replace an open pop (unsaved input)
+    alarm();
+    return;
+  }
   popBox(
     `<div class="mut">${esc(r.l)}　${esc(r.tm)}</div><div class="big" style="margin:8px 0">${esc(r.m)}</div><div class="row" style="margin-top:18px"><button onclick="closePop();tab='quiz';render()">問題を解く</button><button class="alt" onclick="closePop();openSug(false)">今日の提案を見る</button><button class="alt" onclick="closePop()">閉じる</button></div>`,
   );
@@ -2837,6 +3015,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     noteDel, gset, selM, remGuide, addRem, tdqYes, tdqNo, doExport, doImport, rvSet,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
+    hOpen, obNext, obCat, obDone, nextGo,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });
@@ -2894,13 +3073,15 @@ export function mountEngine(root: HTMLElement): void {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       syncReview(); // [app] going to the background: refresh tomorrow's review notice
+      void flushMirror(); // [app]
       focusHidden(); // [app]
       return;
     }
     focusVisible(); // [app]
     silenceDueTimers(); // [app]
     chkRem();
-    askMaterial(); // [app] the day may have changed while in the background
+    launchPop(); // [app] the day or week may have changed while in the background
+    snapDaily(); // [app]
   });
   let ty = 0;
   document.addEventListener('touchstart', (e) => (ty = e.touches[0].clientY), { passive: true });
@@ -2920,8 +3101,10 @@ export function mountEngine(root: HTMLElement): void {
   syncRem();
   syncReview();
   installSquish();
-  setTimeout(askMaterial, 800);
-  setTimeout(wrapCheck, 2500); // [app] weekly summary on the first open of a new week
+  setTimeout(launchPop, 800); // [app] one pop: setup / weekly summary / today's material
+  const localRaw = localStorage.getItem('sdt');
+  void recoverState(localRaw).then(restoreFrom); // [app] WebKit lost the data: use the mirror
+  setTimeout(snapDaily, 3000); // [app] daily snapshot in Files
   listenAppEvents(onAppLink, onNotificationTap); // [app]
   if (S.fr && S.fr.la !== undefined) focusVisible(); // [app] the app was closed while away
 }

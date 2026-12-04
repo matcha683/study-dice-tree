@@ -27,6 +27,8 @@ beforeAll(() => {
   bridge.click();
 });
 
+const closeAnyPop = () => document.getElementById('pop')?.remove();
+
 describe('Study Dice Tree engine', () => {
   it('renders the home tab with the tree and nav', () => {
     expect(main().querySelector('h1')?.textContent).toBe('ホーム');
@@ -160,6 +162,9 @@ describe('Study Dice Tree engine', () => {
   });
 
   it("asks once a day whether today's material is decided; 決まっていない opens the roulette tab", () => {
+    closeAnyPop();
+    _state().ob = true; // first-run setup done
+    _state().wk = '9999-12-31'; // no weekly summary pending (one pop per launch)
     _state().tdq = '';
     document.dispatchEvent(new Event('visibilitychange'));
     const pop = document.getElementById('pop');
@@ -306,6 +311,103 @@ describe('Study Dice Tree engine', () => {
     g().wdSet('3');
     expect(_state().wd).toBe(3);
     expect(main().textContent).toMatch(/\d\/3日/);
+  });
+
+  it('first-run setup: subjects, a reminder from 「いつ」, then one question', () => {
+    closeAnyPop();
+    const st = _state();
+    const before = { ob: st.ob, focus: st.focus, rem: st.rem, exam: st.exam };
+    st.ob = false;
+    st.sess = null;
+    st.pm.run = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    let pop = document.getElementById('pop') as HTMLElement;
+    expect(pop.textContent).toContain('はじめての設定 1/3');
+    pop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(document.getElementById('pop')).not.toBeNull(); // not closed by a background tap
+    g().obCat(0);
+    g().obNext(2);
+    pop = document.getElementById('pop') as HTMLElement;
+    expect(pop.textContent).toContain('いつ勉強しますか');
+    (document.getElementById('obW') as HTMLSelectElement).value = '寝る前に';
+    (document.getElementById('obTm') as HTMLInputElement).value = '22:30';
+    const nRem = _state().rem.length;
+    g().obNext(3);
+    expect(_state().focus.length).toBe(1);
+    expect(_state().rem.length).toBe(nRem + 1);
+    expect(_state().rem[nRem]).toMatchObject({ tm: '22:30', m: '寝る前に、問題を1問だけ解く。', on: true });
+    g().obDone(true);
+    expect(_state().ob).toBe(true);
+    expect(main().textContent).toContain('1問だけモード');
+    Object.assign(_state(), before);
+    (window as unknown as { Z: { one: boolean } }).Z.one = false;
+  });
+
+  it('only one pop per launch: an open pop is never replaced', () => {
+    closeAnyPop();
+    _state().ob = true;
+    _state().tdq = '';
+    _state().wk = '';
+    g().go('home');
+    document.dispatchEvent(new Event('visibilitychange'));
+    const first = document.getElementById('pop')?.textContent || '';
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(document.getElementById('pop')?.textContent || '').toBe(first);
+    closeAnyPop();
+    _state().wk = '9999-12-31';
+    _state().tdq = '9999-12-31';
+  });
+
+  it('home leads with one next step and folds the rest', () => {
+    g().go('home');
+    const card = main().querySelector('.card') as HTMLElement;
+    expect(card.textContent).toMatch(/次にやること|今日は\d+分勉強しました/);
+    expect(main().querySelectorAll('details').length).toBeGreaterThanOrEqual(4);
+    expect(main().textContent).not.toContain('合格予測率');
+    expect(main().textContent).toContain('直近の正答率');
+    g().hOpen('rem', true);
+    g().render();
+    expect((main().querySelectorAll('details')[2] as HTMLDetailsElement).open).toBe(true);
+    g().hOpen('rem', false);
+  });
+
+  it('records recent answers for 直近の正答率 and shows it after answering', () => {
+    g().go('quiz');
+    const n = (_state().ra || []).length;
+    click('#o0');
+    expect((_state().ra || []).length).toBe(Math.min(20, n + 1));
+    expect(document.getElementById('fb')?.textContent).toMatch(/直近\d+問の正答率 \d+%/);
+  });
+
+  it('ritual checklist only the first time; the away notice is opt-in', () => {
+    closeAnyPop();
+    _state().rtSeen = false;
+    g().go('pomo');
+    g().pRes();
+    closeAnyPop();
+    _state().pm.ph = 'w'; // an earlier test left the timer in a break
+    g().pTog();
+    expect(document.getElementById('pop')?.textContent).toContain('この確認は初回だけ');
+    g().rtGo('pomo');
+    g().pRes();
+    closeAnyPop();
+    _state().pm.ph = 'w';
+    g().pTog();
+    expect(document.getElementById('pop')?.textContent).toContain('集中の準備');
+    expect(document.getElementById('pop')?.textContent).not.toContain('この確認は初回だけ');
+    closeAnyPop();
+    expect(_state().awOn).toBe(false);
+    g().go('pomo');
+    expect(main().textContent).toContain('1回だけ通知する');
+  });
+
+  it('reminds to save a backup after 14 days', () => {
+    _state().bk = '2000-01-01';
+    g().go('home');
+    expect(main().textContent).toMatch(/最後のバックアップから\d+日たちました/);
+    _state().bk = appDay();
+    g().go('home');
+    expect(main().textContent).not.toContain('最後のバックアップから');
   });
 
   it('weekly summary story and the pull-back guide are sent to React', () => {
