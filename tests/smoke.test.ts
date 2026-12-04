@@ -78,7 +78,9 @@ describe('Study Dice Tree engine', () => {
   it('pomodoro start schedules the web fallback timer and pause cancels it', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     g().go('pomo');
-    g().pTog(); // start
+    g().pTog(); // start → the 10-second ritual first
+    expect(document.getElementById('pop')?.textContent).toContain('集中の準備');
+    g().rtGo('pomo');
     expect(_state().pm.run).toBe(true);
     await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
     const withTimer = vi.getTimerCount();
@@ -142,6 +144,7 @@ describe('Study Dice Tree engine', () => {
     expect(main().textContent).toContain('今日の復習');
     expect(main().textContent).toMatch(/[1-9]\d*問/);
     (z as { cur: unknown }).cur = null; // the quiz never repeats the question just shown
+    (z as unknown as { rc: string[] }).rc = []; // nor one answered in the last 3 questions
     g().go('quiz');
     expect(z.cur.id).toBe(id);
     expect(document.getElementById('qc')?.textContent).toContain('復習');
@@ -184,9 +187,133 @@ describe('Study Dice Tree engine', () => {
     g().go('dice');
     g().setF(0, 3);
     g().start();
+    g().rtGo('dice'); // after the ritual
     expect(_state().sess?.target).toBe(_state().dv.time[2]);
     expect(main().querySelector('h1')?.textContent).toBe('勉強中');
     g().abortSess();
     expect(_state().sess).toBeNull();
+    expect(_state().fr).toBeNull();
+  });
+
+  it('focus session: ritual, full-screen view, gentle leave count, あとで箱 and the reflection', () => {
+    g().go('pomo');
+    g().pTog();
+    (document.getElementById('rtIn') as HTMLInputElement).value = '仕訳を10問';
+    g().rtGo('pomo');
+    expect(_state().fr?.in).toBe('仕訳を10問');
+    expect(document.body.classList.contains('focusing')).toBe(true); // tab bar hidden
+    expect(main().textContent).toContain('今やること');
+    expect(main().textContent).toContain('先週の同じ曜日のあなた');
+
+    // leave for 30 s → counted once; 「調べ物だった」 undoes it
+    const hidden = (v: boolean) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => v });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    hidden(true);
+    expect(_state().fr?.la).toBeTypeOf('number');
+    (_state().fr as { la: number }).la = Date.now() - 30_000;
+    hidden(false);
+    expect(_state().fr?.lv).toBe(1);
+    expect(main().textContent).toContain('アプリを離れた回数 1回');
+    g().lvUndo();
+    expect(_state().fr?.lv).toBe(0);
+    // a 5-second absence is not counted
+    hidden(true);
+    (_state().fr as { la: number }).la = Date.now() - 5_000;
+    hidden(false);
+    expect(_state().fr?.lv).toBe(0);
+
+    (document.getElementById('bx') as HTMLInputElement).value = 'インスタ見たい';
+    g().boxAdd();
+    expect(_state().box).toContain('インスタ見たい');
+
+    // finish after 2 minutes → reflection
+    _state().pm.st = Date.now() - 120_000;
+    g().pNext(false);
+    const pop = document.getElementById('pop') as HTMLElement;
+    expect(pop.textContent).toContain('30秒ふり返り');
+    expect(pop.textContent).toContain('インスタ見たい'); // あとで箱 is shown here
+    g().fcSet(4);
+    (document.getElementById('rfRc') as HTMLTextAreaElement).value = '仕入は費用';
+    g().refSave(0);
+    expect(_state().logs[0]).toMatchObject({ in: '仕訳を10問', lv: 0, fc: 4, rc: '仕入は費用' });
+    expect(_state().fr).toBeNull();
+    expect(main().querySelector('h1')?.textContent).toBe('ホーム');
+    expect(document.body.classList.contains('focusing')).toBe(false);
+    g().go('log');
+    expect(main().textContent).toContain('集中のふり返り');
+    expect(main().textContent).toContain('勉強記録カード');
+  });
+
+  it('2分だけ starts a quick session and offers to keep going', () => {
+    g().go('home');
+    expect(main().textContent).toContain('2分だけやる');
+    g().qk2();
+    expect(_state().sess).toMatchObject({ mode: 'time', target: 2, q: 1 });
+    expect(main().querySelector('h1')?.textContent).toBe('勉強中');
+    _state().sess!.t = Date.now() - 130_000;
+    g().finish();
+    expect(document.getElementById('pop')?.textContent).toContain('もう少し続ける');
+    g().refSave(10);
+    expect(_state().sess?.target).toBe(10);
+    g().abortSess();
+  });
+
+  it('after a dice session the reflection sits on the home screen and ignores a background tap', () => {
+    g().qk2();
+    expect(document.body.classList.contains('focusing')).toBe(true);
+    _state().sess!.t = Date.now() - 130_000;
+    g().finish();
+    expect(main().querySelector('h1')?.textContent).toBe('ホーム'); // not the stale 勉強中 view
+    expect(document.body.classList.contains('focusing')).toBe(false); // tab bar back
+    const pop = document.getElementById('pop') as HTMLElement;
+    pop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(document.getElementById('pop')).not.toBeNull(); // unsaved recall text is kept
+    g().refSkip();
+    expect(document.getElementById('pop')).toBeNull();
+  });
+
+  it('1問だけ lets the user stop after one answer', () => {
+    g().qk1();
+    expect(main().textContent).toContain('1問だけモード');
+    click('#o0');
+    expect(document.getElementById('fb')?.textContent).toContain('ここでやめる');
+    g().oneStop();
+    expect(main().querySelector('h1')?.textContent).toBe('ホーム');
+  });
+
+  it('a confident wrong answer comes back the same day', () => {
+    g().go('quiz');
+    const z = (window as unknown as { Z: { cur: { id: string; a: number } } }).Z;
+    g().cfSet('sure');
+    expect(document.getElementById('cf-sure')?.classList.contains('on')).toBe(true);
+    const id = z.cur.id;
+    click('#o' + (z.cur.a === 0 ? 1 : 0));
+    expect(_state().q[id].due).toBe(appDay());
+    expect(document.getElementById('fb')?.textContent).toContain('今日のうちにもう一度');
+  });
+
+  it('reminder text from 「いつ・何を」 and the weekly day goal', () => {
+    g().go('home');
+    g().remAdd(0);
+    g().remTpl(0);
+    (document.getElementById('rtW') as HTMLSelectElement).value = '寝る前に';
+    (document.getElementById('rtA') as HTMLSelectElement).value = '問題を1問だけ解く';
+    g().remTplSet(0);
+    expect(_state().rem[0].m).toBe('寝る前に、問題を1問だけ解く。');
+    g().remDel(0);
+    g().wdSet('3');
+    expect(_state().wd).toBe(3);
+    expect(main().textContent).toMatch(/\d\/3日/);
+  });
+
+  it('weekly summary story and the pull-back guide are sent to React', () => {
+    const got: string[] = [];
+    window.addEventListener('sdt:story', (e) => got.push(String((e as CustomEvent).detail.slides.length)));
+    window.addEventListener('sdt:pullback-guide', () => got.push('guide'));
+    g().wrapShow();
+    g().pbGuide();
+    expect(got).toEqual(['5', 'guide']);
   });
 });

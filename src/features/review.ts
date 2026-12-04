@@ -27,9 +27,22 @@ export function addDays(day: string, n: number): string {
   return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
 }
 
-/** Update a record after an answer given on `today`. */
-export function applyReview(r: ReviewRecord, correct: boolean, today: string): void {
+/** How sure the user was before answering (optional). */
+export type Confidence = 'sure' | 'maybe' | 'guess';
+
+/**
+ * Update a record after an answer given on `today`.
+ * Confidence adjusts the schedule:
+ * - wrong although 'sure' → due again today (hypercorrection: confident errors corrected soon stick best)
+ * - correct by 'guess' → not learned yet: reviewed tomorrow, without counting as a mistake
+ */
+export function applyReview(r: ReviewRecord, correct: boolean, today: string, conf?: Confidence): void {
   if (!correct) {
+    r.n = 0;
+    r.due = conf === 'sure' ? today : addDays(today, REVIEW_INTERVALS[0]);
+    return;
+  }
+  if (conf === 'guess') {
     r.n = 0;
     r.due = addDays(today, REVIEW_INTERVALS[0]);
     return;

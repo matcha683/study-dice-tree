@@ -159,3 +159,98 @@ describe('built-in questions (簿記3級・2級・基本情報・AI・統計学)
     }
   });
 });
+
+import { LEAVE_GRACE_SEC, markHidden, markVisible, newRun, studyDaysInWeek, undoLeave, unharmedBonus, weekSummary } from '../src/features/focus';
+import { parseAppLink, tapKind } from '../src/native/appEvents';
+import { resolveCssVars, sizedSvg } from '../src/features/shareCard';
+
+describe('confidence-aware review', () => {
+  it('a confident mistake is due again today, a lucky guess tomorrow', () => {
+    const a: ReviewRecord = { w: 0, m: false };
+    applyReview(a, false, '2026-12-05', 'sure');
+    expect(a).toMatchObject({ n: 0, due: '2026-12-05' });
+    const b: ReviewRecord = { w: 0, m: false };
+    applyReview(b, true, '2026-12-05', 'guess');
+    expect(b).toMatchObject({ n: 0, due: '2026-12-06' });
+    const c: ReviewRecord = { w: 1, m: false, n: 1, due: '2026-12-05' };
+    applyReview(c, true, '2026-12-05', 'maybe'); // normal step
+    expect(c.due).toBe('2026-12-12');
+  });
+});
+
+describe('focus session (leave tracking)', () => {
+  it('ignores short absences and the Focus-mode shortcut, counts and undoes real ones', () => {
+    const r = newRun('  仕訳を10問  ', 0);
+    expect(r.in).toBe('仕訳を10問');
+    markHidden(r, 1000);
+    expect(markVisible(r, 1000 + LEAVE_GRACE_SEC * 1000)).toBe(0); // within grace
+    markHidden(r, 20_000);
+    expect(markVisible(r, 50_000)).toBe(30);
+    expect(r).toMatchObject({ lv: 1, aw: 30, last: 30 });
+    undoLeave(r);
+    expect(r).toMatchObject({ lv: 0, aw: 0 });
+    r.ig = 100_000;
+    markHidden(r, 90_000);
+    expect(markVisible(r, 200_000)).toBe(0); // started during the shortcut grace
+    expect(markVisible(r, 300_000)).toBe(0); // not hidden: nothing to do
+  });
+
+  it('gives the unharmed bonus only for 10+ minutes without leaving', () => {
+    expect(unharmedBonus(599, 0)).toBe(0);
+    expect(unharmedBonus(600, 0)).toBe(1);
+    expect(unharmedBonus(3600, 0)).toBe(3);
+    expect(unharmedBonus(3600, 1)).toBe(0);
+  });
+});
+
+describe('weekly summary', () => {
+  const agg = {
+    '2026-11-30': { 簿記2級: 60 },
+    '2026-12-01': { 簿記2級: 30, 統計学: 20 },
+    '2026-12-05': { 統計学: 15 },
+    '2026-11-24': { 簿記2級: 40 }, // previous week
+  };
+  const logs = [
+    { d: '2026-12-01', mode: 'pomo', target: 25, sec: 1500, lab: 'x', k: 's', lv: 0, fc: 4 },
+    { d: '2026-12-05', mode: 'pomo', target: 25, sec: 900, lab: 'x', k: 's', lv: 2, fc: 2 },
+    { d: '2026-11-20', mode: 'pomo', target: 25, sec: 900, lab: 'x', k: 's', lv: 0 },
+  ];
+  it('sums the week and compares with the week before', () => {
+    const w = weekSummary(agg, logs, '2026-11-30');
+    expect(w).toMatchObject({ total: 125, prev: 40, days: 3, sessions: 2, unharmed: 1, focusAvg: 3 });
+    expect(w.best).toEqual({ d: '2026-11-30', min: 60 });
+    expect(w.top[0]).toEqual(['簿記2級', 90]);
+    expect(w.type.name).toBe('バランス型'); // best day 60 < half of 125
+  });
+  it('is kind about an empty week', () => {
+    expect(weekSummary({}, [], '2026-11-30').type.name).toBe('おやすみ週');
+  });
+  it('counts study days for the weekly goal', () => {
+    expect(studyDaysInWeek({ '2026-11-30': 10, '2026-12-02': 0, '2026-12-06': 5 }, '2026-11-30')).toBe(2);
+  });
+});
+
+describe('links, notification taps and the card', () => {
+  it('parses studydicetree:// links', () => {
+    expect(parseAppLink('studydicetree://focus')).toBe('focus');
+    expect(parseAppLink('StudyDiceTree://QUIZ?x=1')).toBe('quiz');
+    expect(parseAppLink('https://example.com')).toBe('unknown');
+  });
+  it('maps notification taps', () => {
+    expect(tapKind({ kind: 'studyReminder', rid: 1 })).toBe('reminder');
+    expect(tapKind({ kind: 'review' })).toBe('review');
+    expect(tapKind(undefined)).toBe('other');
+  });
+  it('replaces CSS variables in the tree SVG with real colors', () => {
+    const vars: Record<string, string> = { '--soil': ' #6b4b2e', '--leaf': '#3c9' };
+    expect(resolveCssVars('<path fill="var(--soil)"/><circle fill="var(--leaf)" stroke="var(--none)"/>', (n) => vars[n] || '')).toBe(
+      '<path fill="#6b4b2e"/><circle fill="#3c9" stroke="var(--none)"/>',
+    );
+  });
+  it('gives the tree SVG an explicit size', () => {
+    const s = sizedSvg('<svg class="tree" viewBox="0 0 10 10" width="5"><g/></svg>', 640);
+    expect(s).toContain('width="640" height="640"');
+    expect(s).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(s).not.toContain('width="5"');
+  });
+});

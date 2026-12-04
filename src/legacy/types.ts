@@ -48,6 +48,36 @@ export interface LogEntry {
   sec: number;
   lab: string;
   k: string;
+  /** [app] intention typed before the session */
+  in?: string;
+  /** [app] self-rated focus 1–5 */
+  fc?: number;
+  /** [app] times the app was left (> grace) during the session */
+  lv?: number;
+  /** [app] what the user recalled right after the session */
+  rc?: string;
+  /** [app] hour the session ended (0–23) */
+  h?: number;
+}
+
+/** [app] The focus session in progress (leave tracking etc.). */
+export interface FocusRun {
+  /** started at (epoch ms) */
+  t: number;
+  /** intention */
+  in: string;
+  /** counted leaves */
+  lv: number;
+  /** seconds away (counted leaves only) */
+  aw: number;
+  /** left the app at (epoch ms) while hidden */
+  la?: number;
+  /** leaves that start before this time are ignored (e.g. the Focus-mode shortcut) */
+  ig?: number;
+  /** length in seconds of the last counted leave (for 「調べ物だった」) */
+  last?: number;
+  /** quick 2-minute start */
+  q?: boolean;
 }
 
 export interface Topic {
@@ -65,6 +95,8 @@ export interface DiceSession {
   n: number;
   lab: string;
   al?: number;
+  /** [app] 「2分だけ」 quick start */
+  q?: number;
 }
 
 export interface Suggestion {
@@ -206,5 +238,22 @@ export interface AppState {
   /** [app] daily review notification on/off and time (HH:MM) */
   rvOn: boolean;
   rvTm: string;
+  /** [app] focus session in progress */
+  fr?: FocusRun | null;
+  /** [app] 「あとで箱」: thoughts parked during focus */
+  box?: string[];
+  /** [app] leaves collected by finishing sessions without leaving the app */
+  lf?: number;
+  /** [app] week (Monday key) whose summary was last shown */
+  wk?: string;
+  /** [app] weekly goal: number of study days */
+  wd?: number;
+  /** [app] skip the 10-second ritual / the reflection */
+  rtOff?: boolean;
+  rfOff?: boolean;
+  /** [app] shortcut that turns on an iOS Focus mode at the start */
+  fsc?: string;
+  /** [app] ambient sound during focus: '' | rain | wave | fire | brown */
+  amb?: string;
   ts?: number;
 }

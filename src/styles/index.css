@@ -65,3 +65,7 @@
   background: radial-gradient(circle, #fff 0 30%, #fff3b0 45%, rgba(255, 205, 70, 0) 72%);
   box-shadow: 0 0 10px 3px rgba(255, 222, 120, 0.75);
 }
+
+/* [app] full-screen focus: the tab bar is hidden while a focus session runs (engine toggles body.focusing) */
+body.focusing nav { display: none; }
+body.focusing .timer { font-size: 64px; }

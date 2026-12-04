@@ -25,6 +25,12 @@ src/native/backup.ts           データのバックアップ（iOS: 共有シ�
 src/features/review.ts         間違えた問題の復習スケジュール（1→3→7→14→30日）。純粋関数
 src/features/physics.ts        バネ・重力の物理演出（面積保存のつぶれ、`.squish` ボタン、結果の落下）
 src/features/xpFx.ts           経験値バーに吸い込まれる光の粒（パーティクル）
+src/features/focus.ts          集中セッションの純粋ロジック（離脱の数え方・無傷ボーナス・週のまとめ）
+src/features/ambient.ts        環境音（WebAudioで合成。アプリ表示中のみ）
+src/features/shareCard.ts      勉強記録カード（1080x1920のcanvas画像）
+src/native/appEvents.ts        studydicetree:// のURL・通知タップの受け取り、離脱時の通知（ID 1021）
+src/components/StoryOverlay.tsx   週のまとめ（ストーリー形式。STORY_EVENT）
+src/components/PullBackGuideModal.tsx  「SNSを開いたらこのアプリに戻す」オートメーションの手順
 src/components/LevelUpOverlay.tsx  レベルアップ演出（React。エンジンから LEVEL_UP_EVENT で呼ぶ）
 src/native/reminders.ts        iOSリマインダー連携（ショートカット StudyDiceAddReminder のURL起動）
 src/components/ReminderGuideModal.tsx  ショートカット作成手順のガイド（React + Tailwind）
@@ -62,11 +68,14 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
   Web（Windowsでの確認）では setTimeout + Web Notification + アプリ内アラーム音で代替。
   プラグインは通知音ファイルを web アセットの `public/` 直下から探すので、音声ファイルは `public/` 直下に置く。
 - **学習リマインダー（ホーム）**: `src/native/studyReminderNotifications.ts` の `syncStudyReminders()` が、
-  有効なリマインダーの曜日ごとに毎週繰り返す通知（ID 2000–2999、最大56件。iOSは1アプリ64件まで）を登録する。
+  有効なリマインダーの曜日ごとに毎週繰り返す通知（ID 2000–2999、最大52件。iOSは1アプリ64件まで）を登録する。
   リマインダーを変更する関数（remF / remDay / remDel / remAdd）は必ず `syncRem()` を呼ぶ。Web では何もしない
   （元のアプリ内チェック `chkRem()` のみ）。
 - **振動**: エンジンの `vib()` は `src/native/haptics.ts` の `vibrate()` を呼ぶ。新しく振動させるときもこれを使う。
 - **復習の通知**: 復習がある日に1回だけ通知（ID 3000、`syncReviewNotification()`）。回答後とバックグラウンド移行時に再計算。
+- **通知IDの予算（iOSは64件まで）**: タイマー 1001–1003・1011–1013、離脱 1021、リマインダー 2000–（最大52）、復習 3000。
+  新しく通知を増やすときは、この合計が64を超えないようにする。
+- **URLスキーム**: `studydicetree://focus|start|quiz`（Info.plist の CFBundleURLTypes、`@capacitor/app` の appUrlOpen）。
 
 ### アプリ版で追加した画面の動き
 - **1日の区切りは朝4時**: `day()` は `appDay()`（4時間前の日付）。深夜0〜4時の学習は前日扱い。
@@ -80,6 +89,14 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
 - **物理演出**: `class="squish"` を付けたボタンは押すと面積を保ったままつぶれ、離すとバネで揺れて戻る。
   サイコロ本体と結果（`#dtot`）は**つぶさない**（ユーザー要望）。結果は重力で落ちてきて跳ね返り、葉が舞う。`prefers-reduced-motion` では無効。
 - **バックアップ**: 「記録」タブ。復元では `parseBackup()` で検証し、確認してから上書きする。
+- **集中セッション（`S.fr`）**: 集中の開始（ポモドーロの集中フェーズ／サイコロ／2分だけ）で作り、記録時に `endFocus()` で
+  ログ（`in` `lv` `h`）へ移して消す。記録されない終了（リセット・中止）は `dropFocus()`。開始前に10秒の準備（`openRitual`。
+  `S.rtOff` で省略）、終了後に30秒ふり返り（`showReflection`。`S.rfOff` で省略）。集中中は `body.focusing` でナビを隠す。
+- **離脱検知は罰にしない**: 画面ロックとアプリ切替は区別できないため、10秒以内は数えず、「調べ物だった」で取り消せる。
+  離れなかったら葉（`S.lf`）とボーナス経験値を与えるだけ。木を枯らす・経験値を減らすなどの罰は入れない。
+- **自信度**: 回答前の「確実／たぶん／勘」（任意）。確実で不正解→当日もう一度、勘で正解→翌日（`applyReview` の第4引数）。
+- **週のまとめ**: 新しい週の最初の起動時に先週分を表示（`S.wk`）。他人との比較・ランキングは入れない。共有は本人の操作でのみ。
+- **新しい保存項目（集中機能）**: `fr` `box` `lf` `wk` `wd` `rtOff` `rfOff` `fsc` `amb`、ログの `in` `fc` `lv` `rc` `h`。すべて省略可能。
 - **新しい保存項目**: `hx` `tdq` `rvOn` `rvTm`、問題記録の `n` `due`。どれも省略可能で、古いデータもそのまま読める。
 
 ### ネイティブ機能（続き）

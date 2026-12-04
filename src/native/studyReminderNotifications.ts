@@ -12,7 +12,7 @@ import { enqueue, ensureNotificationPermission, isNative } from './timerNotifica
 const BASE_ID = 2000;
 const ID_RANGE = 1000;
 /** iOS keeps at most 64 pending notifications per app; leave room for the timers. */
-export const MAX_REMINDER_NOTIFICATIONS = 56;
+export const MAX_REMINDER_NOTIFICATIONS = 52;
 
 export interface StudyReminder {
   id: number;

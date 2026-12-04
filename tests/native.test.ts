@@ -64,7 +64,7 @@ describe('study reminders as weekly notifications (iOS)', () => {
 
   it('caps the number of notifications below the iOS limit', () => {
     const many = Array.from({ length: 20 }, (_, i) => ({ ...rem, id: i, dy: [0, 1, 2, 3, 4, 5, 6] }));
-    expect(buildReminderNotifications(many).length).toBeLessThanOrEqual(56);
+    expect(buildReminderNotifications(many).length).toBeLessThanOrEqual(52);
   });
 
   it('replaces previously scheduled reminder notifications but leaves timers alone', async () => {

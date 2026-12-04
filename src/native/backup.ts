@@ -51,6 +51,30 @@ export function parseBackup(text: string): BackupFile {
 
 export type ExportResult = 'shared' | 'downloaded' | 'cancelled';
 
+const isCancel = (e: unknown): boolean => String((e as Error)?.message || e).toLowerCase().includes('cancel');
+
+/** [app] Share a PNG (勉強記録カード): share sheet on iOS, download in a browser. */
+export async function sharePng(dataUrl: string, name: string): Promise<ExportResult> {
+  if (Capacitor.isNativePlatform()) {
+    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const { uri } = await Filesystem.writeFile({ path: name, data: base64, directory: Directory.Cache });
+    try {
+      await Share.share({ title: '勉強記録カード', files: [uri] });
+      return 'shared';
+    } catch (e) {
+      if (isCancel(e)) return 'cancelled';
+      throw e;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return 'downloaded';
+}
+
 /** Save the backup: share sheet on iOS, download in a browser. */
 export async function exportBackup(backup: BackupFile, now: Date = new Date()): Promise<ExportResult> {
   const name = backupFileName(now);
