@@ -4,7 +4,26 @@ import { REVIEW_INTERVALS, addDays, applyReview, dueCount, isDue, type ReviewRec
 import { PRESS, PRESS_DEPTH, RELEASE, dampingRatio, squash, stepSpring } from '../src/features/physics';
 import { patternToSteps } from '../src/native/haptics';
 import { bezier, particleCount } from '../src/features/xpFx';
+import { DAY_START_HOUR, appDay, appDayTime } from '../src/features/day';
+import { EXTRA } from '../src/legacy/extraQuestions';
+import { BASE } from '../src/legacy/data';
 import { BACKUP_APP, makeBackup, parseBackup } from '../src/native/backup';
+
+describe('app day (4:00 – 27:59)', () => {
+  it('starts at 4:00', () => {
+    expect(DAY_START_HOUR).toBe(4);
+    expect(appDay(new Date(2026, 11, 5, 3, 59))).toBe('2026-12-04'); // 27:59 of the 4th
+    expect(appDay(new Date(2026, 11, 5, 4, 0))).toBe('2026-12-05');
+    expect(appDay(new Date(2026, 11, 5, 23, 59))).toBe('2026-12-05');
+    expect(appDay(new Date(2027, 0, 1, 2, 0))).toBe('2026-12-31'); // across the year end
+  });
+
+  it('places wall-clock times inside an app day', () => {
+    expect(appDayTime('2026-12-04', 19, 0)).toEqual(new Date(2026, 11, 4, 19, 0));
+    expect(appDayTime('2026-12-04', 1, 30)).toEqual(new Date(2026, 11, 5, 1, 30)); // 25:30
+    expect(appDayTime('2026-12-31', 3, 0)).toEqual(new Date(2027, 0, 1, 3, 0));
+  });
+});
 
 describe('review schedule', () => {
   it('adds days across month and year ends', () => {
@@ -116,5 +135,27 @@ describe('backup format', () => {
     expect(() => parseBackup('{"a":1}')).toThrow('Study Dice Tree');
     expect(() => parseBackup(JSON.stringify({ ...makeBackup(state, {}), v: 99 }))).toThrow('新しい形式');
     expect(() => parseBackup(JSON.stringify({ ...makeBackup(state, {}), sdt: { xp: 'x' } }))).toThrow('壊れて');
+  });
+});
+
+describe('built-in questions (簿記3級・2級・基本情報・AI・統計学)', () => {
+  it('every question is well-formed', () => {
+    const ids = new Set(BASE.map((q) => q.id));
+    for (const q of EXTRA) {
+      expect(ids.has(q.id), q.id).toBe(false); // unique across all built-in questions
+      ids.add(q.id);
+      expect(q.c, q.id).toHaveLength(4);
+      expect(new Set(q.c).size, q.id).toBe(4); // no duplicate choices
+      expect(Number.isInteger(q.a) && (q.a as number) >= 0 && (q.a as number) < 4, q.id).toBe(true);
+      expect(['q', 'd']).toContain(q.t);
+      expect([1, 2, 3]).toContain(q.d);
+      expect(q.q.length && q.e?.length && q.sub?.length, q.id).toBeTruthy();
+    }
+  });
+
+  it('covers each requested subject with at least 10 questions', () => {
+    for (const cat of ['簿記3級', '簿記2級', '基本情報', 'AI', '統計学']) {
+      expect(EXTRA.filter((q) => q.cat === cat).length, cat).toBeGreaterThanOrEqual(10);
+    }
   });
 });

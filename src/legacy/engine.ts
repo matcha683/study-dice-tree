@@ -10,6 +10,7 @@
  *   - "リマインダー" buttons through src/native/reminders.ts
  */
 import { BASE, COL, DW, FA, MAXL, MODE, NM, PIP, PRE, TH0, UNIT } from './data';
+import { EXTRA } from './extraQuestions';
 import type {
   AppState,
   CalEvent,
@@ -27,6 +28,7 @@ import { vibrate } from '../native/haptics';
 import { exportBackup, makeBackup, parseBackup } from '../native/backup';
 import { applyReview, addDays, dueCount, isDue, nextLabel } from '../features/review';
 import { dropIn, installSquish } from '../features/physics';
+import { appDay, appDayTime, appNow, ymd } from '../features/day';
 import { absorb, particleCount } from '../features/xpFx';
 import { LEVEL_UP_EVENT, type LevelUpDetail } from '../components/LevelUpOverlay';
 import { addToReminders, openExternalUrl, openReminderGuide } from '../native/reminders';
@@ -168,8 +170,8 @@ async function startSync(): Promise<void> {
 
 /* ------------------------------------------------------------ dates / level */
 
-const day = (d: Date = new Date()): string =>
-  d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+// [app] A day runs from 4:00 to 27:59 (src/features/day.ts). `day()` is the app day of an instant.
+const day = (d: Date = new Date()): string => appDay(d);
 const gap = (a: string, b: string): number => Math.round((new Date(a).getTime() - new Date(b).getTime()) / 864e5);
 const thr = (l: number): number => (l < 8 ? TH0[l] : Math.round(1500 + 120 * (l - 7) + 4 * (l - 7) ** 2));
 const nmL = (l: number): string => NM[Math.min(l, 7)];
@@ -180,7 +182,7 @@ const lv = (x: number): number => {
 };
 
 const isM = (q: Question): boolean => !!(S.q[q.id] && S.q[q.id].m);
-const pool = (): Question[] => BASE.concat(S.custom);
+const pool = (): Question[] => BASE.concat(EXTRA, S.custom); // [app] EXTRA: 簿記・基本情報・AI・統計
 const cats = (): string[] => [...new Set(pool().map((q) => q.cat))];
 const pred = (): number => {
   const a = pool(),
@@ -431,7 +433,7 @@ function vHome(): string {
     ex = S.exam ? gap(S.exam, day()) : null;
   return `<h1>ホーム</h1><div class="card" style="position:relative"><div id="hxTree">${tree(l)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div><div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
 <div class="card"><div class="stats"><div><span class="mut">連続学習</span><b>${S.streak}日</b></div><div><span class="mut">フリーズ</span><b>${S.fz}</b></div><div><span class="mut">試験まで</span><b>${ex === null ? '未設定' : ex >= 0 ? ex + '日' : '終了'}</b></div><div><span class="mut">合格予測率</span><b>${pred()}%</b></div></div>
-<p class="mut">120分勉強するごとにフリーズを1つ獲得します。1日休んでも連続記録を保てます。</p><div style="margin:6px 0 12px"><button class="alt" onclick="openSug(false)">今日やることを提案してもらう</button></div><label class="mut">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label></div>
+<p class="mut">120分勉強するごとにフリーズを1つ獲得します。1日休んでも連続記録を保てます。1日の区切りは朝4時です（深夜0〜4時の勉強は前の日に記録されます）。</p><div style="margin:6px 0 12px"><button class="alt" onclick="openSug(false)">今日やることを提案してもらう</button></div><label class="mut">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label></div>
 ${calRecs().length ? `<div class="card"><h2>カレンダーからのおすすめ</h2>${calRecs().slice(0, 3).map((r) => `<div style="padding:4px 0">${esc(r)}</div>`).join('')}</div>` : ''}<div class="card">${vMs()}</div>
 <div class="card">${vReview()}</div>
 <div class="card">${vRem()}</div>
@@ -900,9 +902,9 @@ function vLog(): string {
     }
   });
   const ds = [...Array(7)].map((_, i): [string, string, string] => {
-      const d = new Date();
+      const d = appNow(); // [app]
       d.setDate(d.getDate() - 6 + i);
-      return [day(d), '日月火水木金土'[d.getDay()], d.getMonth() + 1 + '/' + d.getDate()];
+      return [ymd(d), '日月火水木金土'[d.getDay()], d.getMonth() + 1 + '/' + d.getDate()];
     }),
     keys = [...new Set(ds.flatMap((d) => Object.keys(S.agg[d[0]] || {})))],
     mxr = Math.ceil(Math.max(30, ...ds.map((d) => sum(S.agg[d[0]]))) / 30) * 30,
@@ -1408,10 +1410,7 @@ function rvSet(k: 'on' | 'tm', v: boolean | string): void {
 function reviewNext(now: Date = new Date()): { at: number; count: number } | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(S.rvTm || '');
   if (!S.rvOn || !m) return null;
-  const at = (d: string): number => {
-    const [y, mo, dd] = d.split('-').map(Number);
-    return new Date(y, mo - 1, dd, +m[1], +m[2]).getTime();
-  };
+  const at = (d: string): number => appDayTime(d, +m[1], +m[2]).getTime();
   const t = day(now),
     cToday = dueCount(S.q, rvIds(), t);
   if (now.getTime() < at(t) && cToday > 0) return { at: at(t), count: cToday };
@@ -1552,9 +1551,9 @@ function sugCtx(): Record<string, unknown> {
     else if (S.q[q.id] && S.q[q.id].w) o.間違い有++;
   });
   const days = [...Array(7)].map((_, i) => {
-    const d = new Date();
+    const d = appNow(); // [app]
     d.setDate(d.getDate() - i);
-    return Math.round(S.dm[day(d)] || 0);
+    return Math.round(S.dm[ymd(d)] || 0);
   });
   return {
     今日: t,
@@ -2003,9 +2002,9 @@ async function ask(P: string, o?: Record<string, unknown>): Promise<any> {
   return sm.json(P, Object.assign({ modelTier: 'complex', cache: false }, o || {}));
 }
 const dkey = (i: number): string => {
-  const d = new Date();
+  const d = appNow(); // [app]
   d.setDate(d.getDate() + i);
-  return day(d);
+  return ymd(d);
 };
 const dl = (d: string): string => {
   const a = d.split('-').map(Number),
@@ -2318,10 +2317,10 @@ function noteDel(id: number): void {
 /* ------------------------------------------------- weekly / monthly goal */
 
 const wkKey = (): string => {
-  const n = new Date(),
+  const n = appNow(), // [app]
     x = new Date(n.getFullYear(), n.getMonth(), n.getDate());
   x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
-  return day(x);
+  return ymd(x);
 };
 const moKey = (): string => day().slice(0, 7);
 const sm = (o?: Record<string, number>): number => Object.values(o || {}).reduce((a, b) => a + b, 0);
@@ -2329,7 +2328,7 @@ function perMin(kd: 'w' | 'm'): number {
   let s = 0;
   if (kd === 'w') {
     const a = wkKey().split('-').map(Number);
-    for (let i = 0; i < 7; i++) s += sm(S.agg[day(new Date(a[0], a[1] - 1, a[2] + i))]);
+    for (let i = 0; i < 7; i++) s += sm(S.agg[ymd(new Date(a[0], a[1] - 1, a[2] + i))]);
   } else for (const d in S.agg) if (d.slice(0, 7) === moKey()) s += sm(S.agg[d]);
   return s;
 }

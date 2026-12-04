@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { exposeOn, mountEngine, restoreState, _state } from '../src/legacy/engine';
 import { makeBackup } from '../src/native/backup';
 import { addDays } from '../src/features/review';
+import { appDay } from '../src/features/day';
 import { REMINDER_GUIDE_EVENT } from '../src/native/reminders';
 
 type G = Record<string, (...a: unknown[]) => unknown>;
@@ -12,8 +13,7 @@ const click = (sel: string) => (document.querySelector(sel) as HTMLElement).clic
 beforeAll(() => {
   localStorage.clear();
   // Skip the once-a-day 「今日の教材」 question here; it has its own test below.
-  const t = new Date(),
-    today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  const today = appDay();
   localStorage.setItem('sdt', JSON.stringify({ tdq: today }));
   document.body.innerHTML = '<div id="root"></div>';
   mountEngine(document.getElementById('root') as HTMLElement);
@@ -101,6 +101,18 @@ describe('Study Dice Tree engine', () => {
     expect(_state().rem).toHaveLength(0);
   });
 
+  it('offers the new subjects as quiz categories and can quiz only 簿記2級', () => {
+    g().go('quiz');
+    const tags = [...main().querySelectorAll('button.tg')];
+    for (const c of ['簿記3級', '簿記2級', '基本情報', 'AI', '統計学']) expect(tags.map((b) => b.textContent)).toContain(c);
+    (tags.find((b) => b.textContent === '簿記2級') as HTMLElement).click();
+    const z = (window as unknown as { Z: { cur: { cat: string } } }).Z;
+    expect(z.cur.cat).toBe('簿記2級');
+    expect(main().textContent).toContain('簿記2級');
+    (main().querySelector('button.tg.on') as HTMLElement).click(); // back to all subjects
+    expect(_state().focus).toHaveLength(0);
+  });
+
   it('hides Claude-only features outside claude.ai', () => {
     g().go('quiz');
     expect(main().textContent).not.toContain('問題をClaudeに作ってもらう');
@@ -121,8 +133,7 @@ describe('Study Dice Tree engine', () => {
     const id = z.cur.id;
     click('#o' + wrong);
     expect(Object.keys(_state().q).length).toBeGreaterThanOrEqual(before);
-    const t = new Date(),
-      today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+    const today = appDay();
     expect(_state().q[id].due).toBe(addDays(today, 1));
     expect(document.getElementById('fb')?.textContent).toContain('次の復習');
     // Make it due today: the quiz must pick it first and home must count it.

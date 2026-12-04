@@ -14,7 +14,9 @@ src/main.tsx                   Reactの起動（StrictModeは使わない：エ�
 src/App.tsx                    エンジンのマウント先 + Reactモーダル
 src/legacy/engine.ts           元HTMLの<script>を型付きTSに移植した本体（全タブの描画・ロジック）
 src/legacy/types.ts            保存データ(AppState)などの型
-src/legacy/data.ts             問題データ・定数（元HTMLからそのまま）
+src/legacy/data.ts             問題データ・定数（元HTMLからそのまま。編集しない）
+src/legacy/extraQuestions.ts   アプリ版で追加した問題（簿記3級・2級／基本情報／AI／統計学）。問題の追加はここへ
+src/features/day.ts            1日の区切り（4:00〜27:59）。日付キーは必ずここの関数で作る
 src/legacy/claude.d.ts         claude.ai上でのみ存在する `claude` ランタイムの型（アプリでは undefined）
 src/native/timerNotifications.ts  タイマー終了のローカル通知（iOS）/ Web通知+音のフォールバック
 src/native/studyReminderNotifications.ts  学習リマインダーを毎週の通知として登録
@@ -67,6 +69,9 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
 - **復習の通知**: 復習がある日に1回だけ通知（ID 3000、`syncReviewNotification()`）。回答後とバックグラウンド移行時に再計算。
 
 ### アプリ版で追加した画面の動き
+- **1日の区切りは朝4時**: `day()` は `appDay()`（4時間前の日付）。深夜0〜4時の学習は前日扱い。
+  日付の計算（n日前・週の初め）は `appNow()` を起点にして `ymd()` で文字列にする。`new Date()` から直接
+  日付キーを作らないこと。時刻指定の通知（復習）は `appDayTime()` で、4時前の時刻を翌暦日に置く。
 - **Claude専用機能**: 問題生成・計画の相談/作成・ノート採点は `hasAI()`（claude.ai 上のときだけ true）が偽なら表示しない。
   「ノート」タブは記録がなければナビからも隠す。
 - **今日の教材の質問**: 1日1回（`S.tdq`）、起動時/復帰時に表示。「決まっていない」で教材タブのルーレットを自動で回す。
