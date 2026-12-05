@@ -43,6 +43,7 @@ import { appDay, appDayTime, appNow, ymd } from '../features/day';
 import { absorb, particleCount } from '../features/xpFx';
 import { LEVEL_UP_EVENT, type LevelUpDetail } from '../components/LevelUpOverlay';
 import { addToReminders, openExternalUrl, openReminderGuide } from '../native/reminders';
+import { seasonAt, skyAt, treeSvg, type Sky, type TreeOptions } from '../features/treeArt';
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -266,7 +267,8 @@ const accText = (): string => {
 /** Questions answered at least once / all questions in the selected subjects. */
 const solvedText = (): string => {
   let P = pool();
-  if (S.focus.length) P = P.filter((q) => S.focus.includes(q.cat)) || P;
+  const F = S.focus.length ? P.filter((q) => S.focus.includes(q.cat)) : [];
+  if (F.length) P = F;
   return `${P.filter((q) => S.q[q.id]).length}/${P.length}問`;
 };
 
@@ -381,37 +383,18 @@ function toast(t: string): void {
 
 /* -------------------------------------------------------------------- tree */
 
-function tree(L: number, fruit = false): string {
-  const l = Math.min(L, 7),
-    gx = Math.max(0, Math.floor((L - 7) / 10));
-  const h = 14 + l * 14,
-    cy = 186 - h;
-  let s = '<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木"><ellipse cx="100" cy="188" rx="70" ry="8" fill="var(--soil)"/>';
-  if (!l) s += '<ellipse cx="100" cy="180" rx="10" ry="7" fill="var(--seed)"/>';
-  else {
-    s += `<rect x="${97 - l * 0.6}" y="${cy}" width="${6 + l * 1.2}" height="${h}" rx="2" fill="var(--trunk)"/>`;
-    const cs = [[0, 0, 20], [-20, 10, 16], [20, 10, 16], [0, -16, 16], [-34, 22, 13], [34, 22, 13], [-14, -8, 15], [14, -8, 15]],
-      n = Math.min(l + 1, 8),
-      k = 0.55 + l * 0.07;
-    for (let i = 0; i < n; i++) {
-      const c = cs[i];
-      s += `<circle cx="${100 + c[0] * k * 1.2}" cy="${cy + c[1] * k}" r="${c[2] * k}" fill="${i % 2 ? 'var(--leaf2)' : 'var(--leaf)'}"/>`;
-    }
-    if (l >= 6)
-      for (let i = 0; i < 9; i++) {
-        s += `<circle cx="${100 + (((i * 37) % 70) - 35) * k * 1.2}" cy="${cy + (((i * 23) % 40) - 18) * k}" r="3" fill="var(--flw)"/>`;
-      }
-    // [app] the weekly goal reached: fruit on the tree
-    if (fruit)
-      for (let i = 0; i < 5; i++) {
-        s += `<circle class="fruit" cx="${100 + (((i * 29) % 56) - 28) * k * 1.2}" cy="${cy + (((i * 17) % 26) - 4) * k}" r="${3.5 + k}" fill="#e0533d"/>`;
-      }
-    if (l === 7) s += '<circle cx="100" cy="' + (cy - 30) + '" r="5" fill="var(--ac2)"/>';
-    for (let i = 0; i < gx; i++)
-      s += `<circle cx="${100 + (((i * 41) % 80) - 40) * 1.1}" cy="${cy + (((i * 29) % 34) - 12)}" r="3.5" fill="var(--ac2)"/>`;
-  }
-  return s + '</svg>';
+// [app] the tree art lives in features/treeArt.ts; the sky follows the clock (or 「なし」)
+const prefersDark = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+function treeOpts(): TreeOptions {
+  const n = new Date();
+  return { sky: S.sky === 'off' ? 'none' : skyAt(n.getHours()), season: seasonAt(n.getMonth()), dark: prefersDark() };
 }
+function tree(L: number, fruit = false): string {
+  return treeSvg(L, { ...treeOpts(), fruit });
+}
+/** The share card keeps one sky per card style, whatever the time. */
+const CARD_SKY: Record<CardStyle, Sky> = { white: 'day', dark: 'night', note: 'dusk' };
+const cardTree = (l: number): string => treeSvg(l, { sky: S.sky === 'off' ? 'none' : CARD_SKY[cardSt], season: seasonAt(new Date().getMonth()), dark: cardSt === 'dark' });
 
 /* ------------------------------------------------------------- navigation */
 
@@ -441,7 +424,7 @@ const VIEWS: Record<TabId, () => string> = {
 };
 function render(): void {
   clearInterval(tm);
-  $('#nav').innerHTML = TABS.filter((t) => t[0] !== 'note' || hasAI() || S.notes.length || tab === 'note').map((t) => `<button class="${tab === t[0] ? 'on' : ''}" onclick="go('${t[0]}')">${t[2]}</button>`).join('');
+  $('#nav').innerHTML = TABS.filter((t) => (t[0] !== 'note' || hasAI() || S.notes.length || tab === 'note') && (t[0] !== 'plan' || hasAI() || !!S.plan || tab === 'plan')).map((t) => `<button class="${tab === t[0] ? 'on' : ''}" onclick="go('${t[0]}')">${t[2]}</button>`).join('');
   $('#main').innerHTML = VIEWS[tab]();
   if (tab === 'dice' && S.sess) tick();
   void keep((tab === 'dice' && !!S.sess) || (tab === 'pomo' && S.pm.run));
@@ -531,14 +514,14 @@ function vHome(): string {
   return `<h1>ホーム</h1>${vNext()}<div class="card" style="position:relative"><div class="mut">今週の目標（月曜から）</div><div class="row sp"><b style="font-size:20px">${wdN} / ${S.wd}日</b><span class="mut">${
     wdOk ? '達成！木に実がなりました' : need > left ? `今週は${wdN}日。できる日だけで大丈夫です` : `あと${need}日`
   }</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, (wdN / (S.wd || 5)) * 100)}%"></i></div><div id="hxTree">${tree(l, wdOk)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div>${S.lf ? `<div class="mut" style="text-align:center">集めた葉 ${S.lf}枚（アプリを離れずに集中できた回数）</div>` : ''}<div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
-<div class="card"><div class="stats" style="grid-template-columns:repeat(${stats.length},1fr)">${stats.map(([k, v]) => `<div><span class="mut">${k}</span><b>${v}</b></div>`).join('')}</div></div>
+<div class="card">${msLine()}<div class="stats" style="grid-template-columns:repeat(${stats.length},1fr)">${stats.map(([k, v]) => `<div><span class="mut">${k}</span><b>${v}</b></div>`).join('')}</div></div>
 <div class="card">${hSec('set', '目標と設定', `<p class="mut">連続学習 ${S.streak}日・フリーズ ${S.fz}個。120分勉強するごとに1つ獲得し、1日休んでも連続記録を保てます。1日の区切りは朝4時です（深夜0〜4時の勉強は前の日に記録されます）。</p><label class="mut">週の目標（勉強する日数）<select onchange="wdSet(this.value)">${[1, 2, 3, 4, 5, 6, 7].map((k) => `<option value="${k}" ${S.wd === k ? 'selected' : ''}>週${k}日</option>`).join('')}</select></label><label class="mut" style="display:block;margin-top:8px">勉強したあとの「もう1問」の勧め<select onchange="S.nudge=this.value;save();render()">${[
     ['', 'ふつう'],
     ['soft', '控えめ（今日はここまででOKと表示）'],
     ['off', '勧めない（1行だけ表示）'],
   ]
     .map(([k, t]) => `<option value="${k}" ${(S.nudge || '') === k ? 'selected' : ''}>${t}</option>`)
-    .join('')}</select></label><div style="margin:6px 0"><button class="alt" onclick="openSug(false)">今日やることのおすすめを見る</button></div><label class="mut" style="display:block;margin-top:8px">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label>`)}</div>
+    .join('')}</select></label><label class="mut" style="display:block;margin-top:8px">木の背景<select onchange="S.sky=this.value;save();render()"><option value="" ${S.sky ? '' : 'selected'}>空（時刻に合わせて朝・昼・夕・夜）</option><option value="off" ${S.sky === 'off' ? 'selected' : ''}>なし</option></select></label><div style="margin:6px 0"><button class="alt" onclick="openSug(false)">今日やることのおすすめを見る</button></div><label class="mut" style="display:block;margin-top:8px">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label>`)}</div>
 ${calRecs().length ? `<div class="card"><h2>カレンダーからのおすすめ</h2>${calRecs().slice(0, 3).map((r) => `<div style="padding:4px 0">${esc(r)}</div>`).join('')}</div>` : ''}
 <div class="card">${hSec('rv', '復習の予定と通知', vReview())}</div>
 <div class="card">${hSec('ms', 'デイリーミッション', vMs())}</div>
@@ -1060,8 +1043,8 @@ function start(): void {
   // [app] 10-second ritual first (intention, checklist); it calls start() again
   if (!S.fr) {
     if (!S.rtOff) return openRitual('dice');
-    S.fr = newRun(S.nx || '', Date.now());
-    delete S.nx;
+    S.fr = newRun(intentText(), Date.now());
+    useIntent();
     if (S.amb && isAmbientKind(S.amb)) startAmbient(S.amb);
   }
   S.sess = { mode: D.mode, target: t, t: Date.now(), n: D.n, lab: selLabel() };
@@ -1084,14 +1067,14 @@ function tick(): void {
     t.textContent = m + ':' + s;
     if (S.sess.mode === 'time') {
       const r = S.sess.target * 60 - el;
-      $('#tr').textContent = r > 0 ? `残り ${Math.floor(r / 60)}分${r % 60}秒` : '目標時間に到達！終わったら「終わった！」を押してください';
+      $('#tr').textContent = r > 0 ? `残り ${Math.floor(r / 60)}分${r % 60}秒` : '目標時間に到達！終わったら「終わった」を押してください';
       if (r <= 0 && !S.sess.al) {
         S.sess.al = 1;
         save();
         alarm();
         toast('設定した時間になりました');
       }
-    } else $('#tr').textContent = '目標を終えたら「終わった！」を押してください';
+    } else $('#tr').textContent = '目標を終えたら「終わった」を押してください';
   };
   f();
   tm = setInterval(f, 1000);
@@ -1217,16 +1200,23 @@ function vGoal(): string {
     pc = st.length ? (dn / st.length) * 100 : 0,
     ex = g.d ? gap(g.d, day()) : null,
     t = day(),
-    tl = S.todo.filter((x) => !x.done || x.dd === t),
+    tl = S.todo.filter((x) => (x.d === t && (!x.done || x.dd === t)) || (x.done && x.dd === t)),
+    old = S.todo.filter((x) => !x.done && x.d !== t),
     td = tl.filter((x) => x.done).length;
   const days = new Set(Object.keys(S.dm).filter((k) => S.dm[k] > 0));
   S.todo.concat(st).forEach((x) => x.dd && days.add(x.dd));
   const tlist = [...days].sort().reverse().slice(0, 10);
   return `<h1>目標</h1><div class="card"><h2>今週・今月の目標</h2>${vPG()}</div><div class="card"><h2>最終目標</h2><input id="gt" placeholder="例：ITパスポートに合格する" value="${esc(g.t)}" onchange="S.goal.t=this.value;save()"><label class="mut">期限<input type="date" value="${g.d}" onchange="S.goal.d=this.value;save();render()"></label>${ex !== null ? `<div class="chip" style="display:inline-block;margin-top:6px">${ex >= 0 ? '期限まであと' + ex + '日' : '期限を過ぎました'}</div>` : ''}
 <div class="row sp" style="margin-top:10px"><b>マイルストーン</b><span class="mut">${dn}/${st.length}</span></div><div class="bar"><i style="width:${pc}%"></i></div>${st.map((x) => item('s', x)).join('')}<div class="row" style="margin-top:8px"><input id="ns" placeholder="中間目標を追加（例：過去問を3年分解く）" style="flex:1"><button onclick="addStep()">追加</button></div></div>
-<div class="card"><div class="row sp"><h2>今日の目標</h2><span class="mut">${td}/${tl.length} 達成</span></div>${tl.length ? tl.map((x) => item('t', x)).join('') : '<p class="mut">今日やることを1つ追加しましょう。サイコロで決めた目標もここに書けます。</p>'}<div class="row" style="margin-top:8px"><input id="nt" placeholder="今日やること" style="flex:1"><button onclick="addTodo()">追加</button></div><div style="margin-top:6px"><button class="x" style="padding:0" onclick="remGuide()">「リマインダー」ボタンでiOSのリマインダーに登録する方法</button></div></div>
-<div class="card"><h2>これまでの歩み</h2><div class="chips"><span class="chip">合計時間 ${Math.floor(S.xp)}分</span><span class="chip">勉強日数 ${[...Object.keys(S.dm)].filter((k) => S.dm[k] > 0).length}日</span><span class="chip">ポモドーロ ${S.pm.cnt}回</span><span class="chip">サイコロ学習 ${S.logs.filter((l) => l.mode !== 'pomo').length}回</span><span class="chip">解いた問題 ${S.tot}問（正答率 ${S.tot ? Math.round((S.cor / S.tot) * 100) : 0}%）</span><span class="chip">達成した目標 ${S.todo.filter((x) => x.done).length}件</span></div>
-${tlist.length ? tlist.map((d) => { const dd = S.todo.concat(st).filter((x) => x.dd === d); return `<div style="border-top:1px solid var(--bd);margin-top:10px;padding-top:8px"><div class="row sp"><b>${d.slice(5)}</b><span class="mut">${Math.round(S.dm[d] || 0)}分${S.pm.pd[d] ? '　ポモドーロ' + S.pm.pd[d] + '回' : ''}</span></div>${dd.map((x) => `<div class="mut">${S.goal.steps.includes(x) ? '中間目標' : '達成'} ${esc(x.t)}</div>`).join('')}</div>`; }).join('') : '<p class="mut">勉強や目標達成を記録すると、ここに日ごとの歩みが並びます。</p>'}</div>`;
+<div class="card"><div class="row sp"><h2>今日の目標</h2><span class="mut">${td}/${tl.length} 達成</span></div>${tl.length ? tl.map((x) => item('t', x)).join('') : '<p class="mut">今日やることを1つ追加しましょう。サイコロで決めた目標もここに書けます。</p>'}<div class="row" style="margin-top:8px"><input id="nt" placeholder="今日やること" style="flex:1"><button onclick="addTodo()">追加</button></div><div style="margin-top:6px"><button class="x" style="padding:0" onclick="remGuide()">「リマインダー」ボタンでiOSのリマインダーに登録する方法</button></div>${
+    old.length
+      ? `<details style="margin-top:10px"><summary class="mut">前の日からの持ち越し（${old.length}件）</summary>${old
+          .map((x) => `<div class="row sp" style="padding:6px 0;border-top:1px solid var(--bd)"><span>${esc(x.t)}</span><span><button class="x" onclick="todoMove(${x.id})">今日やる</button><button class="x" onclick="rm('t',${x.id})">削除</button></span></div>`)
+          .join('')}</details>`
+      : ''
+  }</div>
+<div class="card"><h2>これまでの歩み</h2><div class="chips"><span class="chip">合計の勉強時間 ${fmtMin(Object.values(S.dm).reduce((a, m) => a + (m || 0), 0))}</span><span class="chip">勉強日数 ${[...Object.keys(S.dm)].filter((k) => S.dm[k] > 0).length}日</span><span class="chip">ポモドーロ ${S.pm.cnt}回</span><span class="chip">サイコロ学習 ${S.logs.filter((l) => l.mode !== 'pomo').length}回</span><span class="chip">解いた問題 ${S.tot}問（正答率 ${S.tot ? Math.round((S.cor / S.tot) * 100) : 0}%）</span><span class="chip">達成した目標 ${S.todo.filter((x) => x.done).length}件</span></div>
+${tlist.length ? tlist.map((d) => { const dd = S.todo.concat(st).filter((x) => x.dd === d); return `<div style="border-top:1px solid var(--bd);margin-top:10px;padding-top:8px"><div class="row sp"><b>${d.slice(5)}</b><span class="mut">${Math.round(S.dm[d] || 0)}分${S.pm.pd[d] ? '　ポモドーロ' + S.pm.pd[d] + '回' : ''}</span></div>${dd.map((x) => `<div class="mut">${S.goal.steps.includes(x) ? '中間目標' : '達成'} ${esc(x.t)}</div>`).join('')}</div>`; }).join('') : '<p class="mut">勉強や目標達成を記録すると、ここに日ごとの歩みが並びます。</p>'}</div>${hasAI() || S.plan ? '' : calCard()}`;
 }
 const addStep = (): void => {
   const v = $in('#ns').value.trim();
@@ -1256,6 +1246,14 @@ const tg = (k: 's' | 't', id: number): void => {
   save();
   render();
 };
+/** [app] bring a todo left from an earlier day to today */
+const todoMove = (id: number): void => {
+  const x = S.todo.find((y) => y.id === id);
+  if (!x) return;
+  x.d = day();
+  save();
+  render();
+};
 const rm = (k: 's' | 't', id: number): void => {
   if (k === 's') S.goal.steps = S.goal.steps.filter((y) => y.id !== id);
   else S.todo = S.todo.filter((y) => y.id !== id);
@@ -1282,7 +1280,7 @@ function vPomo(): string {
 <div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">${p.run ? '一時停止' : '開始'}</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button><button class="alt" onclick="pRes()">リセット</button></div><p class="mut" style="text-align:center">${isNative() ? '終了時刻をiPhoneの通知に予約するので、画面ロック中やアプリを閉じていても約30秒のアラーム音が鳴ります（30秒おきに3回。アプリを開くと止まります）。iPhoneが消音モードのときは振動のみです。' : 'ブラウザでは、このページを開いている間に音と通知でお知らせします。'}</p></div>
 ${!p.run && !p.act && (p.ph === 'w' || c) ? `<div class="card">${vPick()}</div>` : ''}
 ${vFocusSettings()}<div class="card"><h2>設定（分）</h2>${c ? `<label class="mut">勉強時間<input type="number" min="1" value="${p.c}" onchange="pSet('c',this.value)"></label>` : `<div class="row"><label class="mut" style="flex:1">集中<input type="number" min="1" value="${p.w}" onchange="pSet('w',this.value)"></label><label class="mut" style="flex:1">休憩<input type="number" min="1" value="${p.b}" onchange="pSet('b',this.value)"></label><label class="mut" style="flex:1">長い休憩<input type="number" min="1" value="${p.l}" onchange="pSet('l',this.value)"></label></div>`}<p class="mut">開始から実際に経過した時間を記録します。途中で終了した場合も、その時間が記録されます。</p></div>
-<details class="card"><summary><b>iOSの時計アプリと連動（ショートカット）</b></summary><label class="row" style="margin:10px 0"><input type="checkbox" ${S.scOn ? 'checked' : ''} onchange="S.scOn=this.checked;save()">開始時に時計アプリのタイマーも起動する</label><label class="mut">ショートカット名<input value="${esc(S.scName)}" onchange="S.scName=this.value;save()"></label><p class="mut">事前準備：ショートカットAppで新規ショートカットを作り、上の名前を付けます。「タイマーを開始」を追加し、時間を「ショートカットの入力」、単位を「分」にします。開始時には、分数をクリップボードにもコピーします。ショートカットの最初のブロックで「もし入力がない場合」を「クリップボードを取得」にしておくと、ショートカットを自分で実行したときも、その分数でタイマーが始まります。連動できるのは開始だけで、停止や一時停止は時計アプリ側でも操作が必要です。このページはclaude.ai内で動くため、表示形式によってはショートカットを起動できないことがあります。その場合は「URLをコピー」でコピーし、Safariのアドレス欄に貼り付けて、ショートカット自体が動くか確認してください。</p><div class="row"><a href="${scUrl(1)}" target="_blank" rel="noopener">テスト（1分）：ここをタップ</a><button class="alt" onclick="copySc()">URLをコピー</button></div></details>`;
+<details class="card"><summary><b>iOSの時計アプリと連動（ショートカット）</b></summary><label class="row" style="margin:10px 0"><input type="checkbox" ${S.scOn ? 'checked' : ''} onchange="S.scOn=this.checked;save()">開始時に時計アプリのタイマーも起動する</label><label class="mut">ショートカット名<input value="${esc(S.scName)}" onchange="S.scName=this.value;save()"></label><p class="mut">事前準備：ショートカットAppで新規ショートカットを作り、上の名前を付けます。「タイマーを開始」を追加し、時間を「ショートカットの入力」、単位を「分」にします。開始時には、分数をクリップボードにもコピーします。ショートカットの最初のブロックで「もし入力がない場合」を「クリップボードを取得」にしておくと、ショートカットを自分で実行したときも、その分数でタイマーが始まります。連動できるのは開始だけで、停止や一時停止は時計アプリ側でも操作が必要です。ショートカットが起動しないときは、「URLをコピー」でコピーし、Safariのアドレス欄に貼り付けて、ショートカット自体が動くか確認してください。</p><div class="row"><a href="${scUrl(1)}" target="_blank" rel="noopener">テスト（1分）：ここをタップ</a><button class="alt" onclick="copySc()">URLをコピー</button></div></details>`;
 }
 function pTick(): void {
   const f = (): void => {
@@ -1357,8 +1355,8 @@ function pTog(): void {
     // [app] 10-second ritual before a new focus phase (not when resuming); it calls pTog() again
     if (work && !p.act && !S.fr) {
       if (!S.rtOff) return openRitual('pomo');
-      S.fr = newRun(S.nx || '', n);
-      delete S.nx;
+      S.fr = newRun(intentText(), n);
+      useIntent();
       if (S.amb && isAmbientKind(S.amb)) startAmbient(S.amb);
     }
     p.end = n + p.left * 1000;
@@ -1470,7 +1468,7 @@ const lvText = (l: number): string => `Lv.${l + 1}　${nmL(l)}`;
 const xpText = (x: number): string => {
   const l = lv(x),
     nx = l < MAXL ? thr(l + 1) : 0;
-  return `合計 ${Math.floor(x)}分${nx ? '　次のレベルまで ' + Math.ceil(nx - x) + '分' : '　最高レベル'}`;
+  return `経験値 ${Math.floor(x)}${nx ? '　次のレベルまで あと' + Math.ceil(nx - x) : '　最高レベル'}`;
 };
 const xpPct = (x: number): number => {
   const l = lv(x),
@@ -1798,18 +1796,27 @@ const takeSkipSc = (): boolean => {
 };
 const RITUAL_CHECKS = ['スマホの通知を切った（集中モード・おやすみモード）', 'SNSのアプリを閉じた', '水と筆記用具を用意した'];
 function openRitual(kind: 'pomo' | 'dice'): void {
-  popBox(`<div class="mut">集中の準備（10秒）</div><div class="big" style="margin:6px 0">この時間で、何をやりますか？</div><input id="rtIn" maxlength="60" value="${esc(S.nx || '')}" placeholder="例：仕訳を10問／教科書 p.30〜35">
+  popBox(`<div class="mut">集中の準備（10秒）</div><div class="big" style="margin:6px 0">この時間で、何をやりますか？</div><input id="rtIn" maxlength="60" value="${esc(intentText())}" placeholder="例：仕訳を10問／教科書 p.30〜35">
 ${S.rtSeen ? '' : `<div class="mut" style="margin:12px 0 4px">できたらチェック（任意。この確認は初回だけです）</div>${RITUAL_CHECKS.map((t) => `<label class="row"><input type="checkbox">${t}</label>`).join('')}`}
 ${S.fsc ? `<label class="row" style="margin-top:6px"><input type="checkbox" id="rtFm" checked>iPhoneの集中モードもオンにする（ショートカット「${esc(S.fsc)}」）</label>` : ''}
 <label class="row mut" style="margin-top:6px"><input type="checkbox" id="rtOff">次からこの準備を省略する</label>
 <div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="rtGo('${kind}')">始める</button><button class="alt" onclick="closePop()">やめる</button></div>`);
+}
+/** [app] a todo chosen on home becomes the next focus's intention (S.nx is only what the user wrote as 「次はここから」) */
+let todoIntent: { id: number; t: string } | null = null;
+const intentText = (): string => (todoIntent ? todoIntent.t : S.nx || '');
+function useIntent(): void {
+  if (todoIntent) {
+    S.tdo = `${day()}|${todoIntent.id}`; // started today: the card moves on to the next todo
+    todoIntent = null;
+  } else delete S.nx;
 }
 function rtGo(kind: string): void {
   const now = Date.now();
   if (checked('rtOff')) S.rtOff = true;
   S.rtSeen = true;
   S.fr = newRun(inputVal('rtIn'), now);
-  delete S.nx; // [app] used as this session's intention
+  useIntent(); // [app] used as this session's intention
   if (checked('rtFm') && S.fsc) {
     S.fr.ig = now + SHORTCUT_GRACE_MS; // the shortcut switches apps: not a leave
     skipSc = true;
@@ -2181,8 +2188,8 @@ async function cardMake(kind: string, w?: WeekSummary): Promise<void> {
     topOf = (o?: Record<string, number>): string => Object.entries(o || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
   const ws = kind === 'week' ? w || weekSummary(S.agg, S.logs, addDays(wkKey(), -7)) : null;
   const d: CardData = ws
-    ? { title: '先週のまとめ', big: hide ? '' : fmtMin(ws.total), lines: [`${ws.days}日 勉強しました`, ws.type.name, ws.top[0] ? ws.top[0][0] : ''].filter(Boolean), treeSvg: tree(l), date: `${dl(ws.start)}〜` }
-    : { title: '今日の勉強', big: hide ? '' : fmtMin(S.dm[t] || 0), lines: [`連続 ${S.streak}日`, lvText(l), topOf(S.agg[t])].filter(Boolean), treeSvg: tree(l), date: t.replace(/-/g, '/') };
+    ? { title: '先週のまとめ', big: hide ? '' : fmtMin(ws.total), lines: [`${ws.days}日 勉強しました`, ws.type.name, ws.top[0] ? ws.top[0][0] : ''].filter(Boolean), treeSvg: cardTree(l), date: `${dl(ws.start)}〜` }
+    : { title: '今日の勉強', big: hide ? '' : fmtMin(S.dm[t] || 0), lines: [`連続 ${S.streak}日`, lvText(l), topOf(S.agg[t])].filter(Boolean), treeSvg: cardTree(l), date: t.replace(/-/g, '/') };
   try {
     const r = await sharePng(await renderCard(d, cardSt), `StudyDiceTree-${t}.png`);
     if (r === 'downloaded') toast('画像を保存しました');
@@ -2245,7 +2252,7 @@ interface NextStep {
   title: string;
   sub: string;
   btn: string;
-  act: 'focus' | 'review' | 'pomo' | 'quick' | 'one' | 'mat';
+  act: 'focus' | 'review' | 'pomo' | 'quick' | 'one' | 'mat' | 'todo';
   /** main = the one primary action; soft = studied today; done = enough for today */
   lv: Strength;
 }
@@ -2258,6 +2265,8 @@ const missionsDone = (): boolean => {
 /** Studied enough today: 30 min, every daily mission, or today's study is the day that reached the weekly goal. */
 const enoughToday = (min: number): boolean =>
   min >= ENOUGH_MIN || (min > 0 && (missionsDone() || studyDaysInWeek(S.dm, wkKey()) === (S.wd || 5)));
+/** Today's first open todo that has not been started from the card yet. */
+const todayTodo = (): TodoItem | undefined => S.todo.find((y) => !y.done && y.d === day() && S.tdo !== `${day()}|${y.id}`);
 /** The one thing to do now (review first: forgetting does not wait). */
 function nextStep(): NextStep {
   if (focusing()) return { kicker: '集中タイム中', title: S.fr && S.fr.in ? S.fr.in : '集中を続けましょう', sub: '', btn: '集中に戻る', act: 'focus', lv: 'main' };
@@ -2266,6 +2275,8 @@ function nextStep(): NextStep {
     m = S.mat.find((x) => x.id === S.sel.m);
   if (n) return { kicker: '次にやること', title: `復習 ${n}問`, sub: '忘れかけた今が、思い出しどきです。', btn: '復習を始める', act: 'review', lv: 'main' };
   if (S.nx) return { kicker: '次はここから（前回の自分が決めたこと）', title: S.nx, sub: '始めると、これが今回の「やること」になります。', btn: '集中タイムで始める', act: 'pomo', lv: 'main' };
+  const td = todayTodo();
+  if (td && !enoughToday(min)) return { kicker: '今日の目標（目標タブ）', title: td.t, sub: '集中タイムで始めると、これが今回の「やること」になります。', btn: '集中タイムで始める', act: 'todo', lv: 'main' };
   if (!min && S.mat.length && S.tdq !== day()) return { kicker: '次にやること', title: '今日の教材は決まっていますか？', sub: '', btn: '', act: 'mat', lv: 'main' };
   if (!min && m) return { kicker: '次にやること', title: `${mLabel(m)}を${S.pm.w}分`, sub: '今日の教材です。集中タイムで始めましょう。', btn: '集中タイムを始める', act: 'pomo', lv: 'main' };
   if (!min) return { kicker: '次にやること', title: 'まずは2分だけ', sub: '始めてしまえば、続けやすくなります。', btn: '2分だけやる', act: 'quick', lv: 'main' };
@@ -2277,7 +2288,7 @@ function nextStep(): NextStep {
 }
 const bkDue = (): boolean => S.logs.length > 0 && (!S.bk || gap(day(), S.bk) >= BACKUP_REMIND_DAYS);
 /** The card is folded to one line: 「今日はここまで」 was tapped, or the user turned suggestions off after studying. */
-const nextFolded = (x: NextStep): boolean => x.act !== 'focus' && x.act !== 'review' && (S.hd === day() || (S.nudge === 'off' && x.lv !== 'main'));
+const nextFolded = (x: NextStep): boolean => x.act !== 'focus' && (S.hd === day() || (S.nudge === 'off' && x.lv !== 'main'));
 function vNext(): string {
   const x = nextStep(),
     min = Math.round(S.dm[day()] || 0),
@@ -2286,7 +2297,7 @@ function vNext(): string {
       : '';
   if (nextFolded(x)) {
     const chose = S.hd === day(); // the user tapped it (「勧めない」 folds without asking, so nothing to undo)
-    const line = !min ? '今日はお休み' : chose ? `今日 ${min}分 ✓　今日はここまで` : `今日 ${min}分 ✓`;
+    const line = x.act === 'review' ? `今日はお休み（復習は明日に回ります）${min ? `・今日 ${min}分` : ''}` : !min ? '今日はお休み' : chose ? `今日 ${min}分 ✓　今日はここまで` : `今日 ${min}分 ✓`;
     return `<div class="card nxt nxt-line"><div class="row sp"><span>${line}</span>${chose ? '<button class="x" onclick="hdSet(false)">元に戻す</button>' : ''}</div></div>${bk}`;
   }
   const head = `${x.kicker ? `<div class="mut">${esc(x.kicker)}</div>` : ''}<div class="${x.lv === 'main' ? 'big' : 'nxt-t'}">${esc(x.title)}</div>${x.sub ? `<div class="mut">${x.sub}</div>` : ''}`;
@@ -2309,9 +2320,9 @@ function vNext(): string {
       ? ''
       : `<div class="row nxt-alt"><span class="mut">ほかには</span>${alts
           .filter(([k]) => k !== x.act)
-          .slice(0, x.act === 'pomo' && S.nx ? 1 : 2)
+          .slice(0, (x.act === 'pomo' && S.nx) || x.act === 'todo' ? 1 : 2)
           .map(([, b]) => b)
-          .join('')}${x.act === 'pomo' && S.nx ? '<button class="x" onclick="nxDone()">これは済んだ</button>' : ''}<button class="x" onclick="hdSet(true)">今日は休む</button></div>`
+          .join('')}${x.act === 'pomo' && S.nx ? '<button class="x" onclick="nxDone()">これは済んだ</button>' : ''}${x.act === 'todo' ? `<button class="x" onclick="tg('t',${todayTodo()?.id ?? 0})">これは済んだ</button>` : ''}<button class="x" onclick="hdSet(true)">今日は休む</button></div>`
   }</div>${bk}`;
 }
 /** 「今日はここまで」: fold the card for the rest of the app day (back at 4:00). */
@@ -2325,6 +2336,12 @@ function nextGo(a: string): void {
   if (a === 'focus') return go(S.sess ? 'dice' : 'pomo');
   if (a === 'review') return go('quiz');
   if (a === 'pomo') return go('pomo');
+  if (a === 'todo') {
+    // the todo becomes the intent of the next focus (filled into the 10-second ritual)
+    const td = todayTodo();
+    todoIntent = td ? { id: td.id, t: td.t.slice(0, 60) } : null;
+    return go('pomo');
+  }
   if (a === 'one') return qk1();
   qk2();
 }
@@ -2885,6 +2902,15 @@ function missions(): void {
     toast('ミッション達成：経験値+' + r);
   }
 }
+/** [app] one line on home: today's missions, so the reward is visible without opening the section */
+function msLine(): string {
+  missions();
+  const ms = msList(),
+    done = ms.filter((m) => S.ms.c.includes(m.id)).length,
+    nx = ms.find((m) => !S.ms.c.includes(m.id));
+  if (!ms.length) return '';
+  return `<div class="mut" style="margin-bottom:10px">今日のミッション ${done}/${ms.length}${nx ? `　次：${esc(nx.txt)}（${Math.min(nx.n, Math.round(msProg(nx)))}/${nx.n}）` : '　すべて達成しました'}</div>`;
+}
 const vMs = (): string => {
   missions();
   return `<h2>デイリーミッション</h2>${msList()
@@ -3365,7 +3391,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     qReveal, cardShow, cardRate, sxSave, impRun, impFile, impDel,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
-    hOpen, obNext, obCat, obDone, nextGo, hdSet, nxDone, backGo, exFeel, exNext,
+    hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, nxDone, backGo, exFeel, exNext,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });

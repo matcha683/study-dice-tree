@@ -85,3 +85,24 @@ body.focusing .timer { font-size: 64px; }
 .nxt-alt button.x, .nxt-bk button.x, .nxt-line button.x { min-height: 44px; padding: 10px 4px; font-size: 14px; }
 .nxt-alt button.alt { min-height: 44px; }
 .nxt-bk { padding: 0 0 12px 15px; border-left: 3px solid transparent; }
+
+/* [app] form controls follow the color scheme (date, select, checkbox) */
+:root { color-scheme: light dark; }
+/* [app] dark mode: dark text on the light-green buttons (white on #58b77f is about 2.5:1) */
+/* (in the base layer after legacy.css, so .alt / .x / nav / .seg buttons keep their own colors) */
+@layer base {
+  @media (prefers-color-scheme: dark) {
+    :where(:root:not([data-theme='light'])) button { color: #0d1a12; }
+    :where(:root:not([data-theme='light'])) .num button.on { color: #0d1a12; }
+  }
+}
+/* [app] the tab bar fits a 375px screen without scrolling */
+nav button { flex: 1 1 0; min-width: 0; padding: 13px 2px; font-size: 12px; white-space: nowrap; }
+
+/* [app] the tree with its sky: bigger on home, swaying leaves and twinkling stars */
+#hxTree .tree { width: min(240px, 70vw); height: min(240px, 70vw); margin: 8px auto 4px; }
+.tree-crown { transform-origin: 100px 162px; animation: tree-sway 6s ease-in-out infinite; }
+@keyframes tree-sway { 0%, 100% { transform: rotate(-1.2deg); } 50% { transform: rotate(1.2deg); } }
+.tree .tw { animation: tree-tw 3.2s ease-in-out infinite; }
+.tree .tw:nth-of-type(2n) { animation-delay: 1.4s; }
+@keyframes tree-tw { 50% { opacity: .25; } }

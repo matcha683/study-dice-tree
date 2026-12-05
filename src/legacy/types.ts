@@ -293,6 +293,10 @@ export interface AppState {
   nudge?: string;
   /** [app] after a pomodoro record, go home to see the XP (the break still starts) */
   pmHome?: boolean;
+  /** [app] tree background: '' = sky that follows the clock, 'off' = none */
+  sky?: string;
+  /** [app] `${day}|${todoId}`: the todo started from home today (the card moves on) */
+  tdo?: string;
   /** [app] exam date already looked back on, and how past exams felt */
   exd?: string;
   exh?: { d: string; f: string }[];

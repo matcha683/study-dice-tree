@@ -35,8 +35,10 @@ describe('Study Dice Tree engine', () => {
     expect(main().querySelector('svg.tree')).not.toBeNull();
     // ノート (photo grading) needs Claude, so it is hidden outside claude.ai while there are no notes.
     const tabs = [...document.querySelectorAll('#nav button')].map((b) => b.textContent);
-    expect(tabs).toHaveLength(8);
+    expect(tabs).toHaveLength(7);
     expect(tabs).not.toContain('ノート');
+    expect(tabs).not.toContain('計画'); // only on claude.ai (the calendar is under 目標)
+    expect(main().querySelector('#hxTree svg')).not.toBeNull();
   });
 
   it.each([
@@ -164,7 +166,8 @@ describe('Study Dice Tree engine', () => {
   it("asks once a day in the next-step card whether today's material is decided; 決まっていない opens the roulette tab", () => {
     closeAnyPop();
     const st = _state();
-    const keep = { mat: st.mat, q: st.q, nx: st.nx, dm: st.dm };
+    const keep = { mat: st.mat, q: st.q, nx: st.nx, dm: st.dm, todo: st.todo };
+    st.todo = [];
     st.mat = [{ id: 1, sub: '簿記2級', name: 'テキスト' } as (typeof st.mat)[number]];
     st.q = {}; // no reviews due
     delete st.nx;
@@ -632,7 +635,8 @@ describe('Study Dice Tree engine', () => {
   it('next-step card: soft after studying, 「十分」 when enough, and it can be folded for today', () => {
     closeAnyPop();
     const st = _state();
-    const keep = { q: st.q, nx: st.nx, dm: st.dm, hd: st.hd, nudge: st.nudge, wd: st.wd, sess: st.sess };
+    const keep = { q: st.q, nx: st.nx, dm: st.dm, hd: st.hd, nudge: st.nudge, wd: st.wd, sess: st.sess, todo: st.todo };
+    st.todo = [];
     st.q = {};
     delete st.nx;
     st.sess = null;
@@ -677,7 +681,7 @@ describe('Study Dice Tree engine', () => {
     const qid = (window as unknown as { Z: { cur: { id: string } } }).Z.cur.id;
     st.q = { [qid]: { a: 1, c: 1, due: appDay(), n: 1 } as never };
     g().go('home');
-    expect(card().textContent).toMatch(/復習 \d+問/);
+    expect(card().textContent).toContain('復習は明日に回ります'); // folded by the user's own choice
     delete st.hd;
     Object.assign(st, keep);
   });
@@ -718,6 +722,65 @@ describe('Study Dice Tree engine', () => {
     g().pRes();
     Object.assign(st, { rtOff: keep.rtOff, rfOff: keep.rfOff, pmHome: keep.pmHome });
     st.pm.mode = keep.mode;
+  });
+
+  it('a todo for today leads the next-step card; old todos are carried over, not mixed into today', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { todo: st.todo, q: st.q, nx: st.nx, dm: st.dm, hd: st.hd, rtOff: st.rtOff };
+    st.q = {};
+    delete st.nx;
+    delete st.hd;
+    st.dm = {};
+    st.todo = [
+      { id: 501, t: '英単語50個', done: false, d: appDay(), dd: '' },
+      { id: 502, t: '先週の宿題', done: false, d: '2020-01-01', dd: '' },
+    ];
+    g().go('home');
+    const card = main().querySelector('.nxt') as HTMLElement;
+    expect(card.textContent).toContain('英単語50個');
+    expect(card.textContent).toContain('今日は休む');
+    g().nextGo('todo');
+    expect(st.nx).toBeUndefined(); // 「次はここから」 stays the user's own words
+    st.rtOff = false;
+    g().pRes();
+    st.fr = null;
+    st.sess = null;
+    Object.assign(st.pm, { run: false, act: 0, ph: "w" });
+    g().pTog(); // the 10-second ritual opens with the todo as the intention
+    expect((document.getElementById('rtIn') as HTMLInputElement).value).toBe('英単語50個');
+    g().closePop();
+    g().go('home');
+    // 「これは済んだ」 on the todo card completes it
+    const done = [...(main().querySelector('.nxt') as HTMLElement).querySelectorAll('button')].find((b) => b.textContent === 'これは済んだ') as HTMLButtonElement;
+    done.click();
+    expect(st.todo.find((y) => y.id === 501)?.done).toBe(true);
+    g().go('goal');
+    expect(main().textContent).toContain('前の日からの持ち越し（1件）');
+    expect(main().textContent).toContain('1/1 達成'); // done today still counts today
+    g().todoMove(502);
+    expect(main().textContent).toContain('1/2 達成');
+    expect(main().textContent).toContain('合計の勉強時間');
+    Object.assign(st, keep);
+  });
+
+  it('home shows today\'s missions and resting on a review day folds the card and keeps the reviews', () => {
+    closeAnyPop();
+    g().go('home');
+    expect(main().textContent).toContain('今日のミッション');
+    const st = _state();
+    const keep = { q: st.q, hd: st.hd };
+    g().go('quiz');
+    const qid = (window as unknown as { Z: { cur: { id: string } } }).Z.cur.id;
+    st.q = { [qid]: { a: 1, c: 1, due: appDay(), n: 1 } as never };
+    g().go('home');
+    const card = main().querySelector('.nxt') as HTMLElement;
+    expect(card.textContent).toMatch(/復習 \d+問/);
+    g().hdSet(true);
+    expect((main().querySelector('.nxt') as HTMLElement).textContent).toContain('復習は明日に回ります');
+    expect(st.q[qid].due).toBe(appDay()); // nothing is rescheduled
+    g().hdSet(false);
+    Object.assign(st, keep);
   });
 
   it('weekly summary story and the pull-back guide are sent to React', () => {

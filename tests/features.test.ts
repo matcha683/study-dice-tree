@@ -9,6 +9,7 @@ import { DAY_START_HOUR, appDay, appDayTime } from '../src/features/day';
 import { EXTRA } from '../src/legacy/extraQuestions';
 import { BASE } from '../src/legacy/data';
 import { BACKUP_APP, makeBackup, parseBackup } from '../src/native/backup';
+import { ORNAMENT_MAX, seasonAt, skyAt, treeSvg } from '../src/features/treeArt';
 
 describe('app day (4:00 – 27:59)', () => {
   it('starts at 4:00', () => {
@@ -323,5 +324,43 @@ describe('bulk import (CSV / Anki text)', () => {
     const m1 = mergeQuestions([], a);
     const m2 = mergeQuestions(m1.list, importQuestions('Q1,A1\nQ3,A3', 'デッキ').questions);
     expect([m1.added, m2.added, m2.list.length]).toEqual([2, 1, 3]);
+  });
+});
+
+describe('tree art', () => {
+  const count = (svg: string): number => (svg.match(/<(circle|ellipse|path|rect|g)\b/g) || []).length;
+
+  it('picks the sky from the clock and the season from the month', () => {
+    expect([skyAt(5), skyAt(12), skyAt(18), skyAt(23), skyAt(2)]).toEqual(['dawn', 'day', 'dusk', 'night', 'night']);
+    expect([seasonAt(3), seasonAt(6), seasonAt(9), seasonAt(0)]).toEqual(['spring', 'summer', 'autumn', 'winter']);
+  });
+
+  it('grows in shape up to Lv.8, then keeps adding things every level', () => {
+    const sizes = [0, 1, 2, 3, 4, 5, 6, 7].map((l) => count(treeSvg(l, { sky: 'day' })));
+    for (let i = 1; i < sizes.length; i++) expect(sizes[i]).toBeGreaterThan(sizes[i - 1]);
+    expect(count(treeSvg(8, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(7, { sky: 'day' })));
+    expect(count(treeSvg(19, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(18, { sky: 'day' }))); // one more ornament
+    expect(count(treeSvg(22, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(21, { sky: 'day' }))); // one more leaf clump
+    expect(count(treeSvg(27, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(26, { sky: 'day' }))); // a new milestone
+  });
+
+  it('is deterministic apart from the unique ids, and stays small enough to draw', () => {
+    const strip = (s: string): string => s.replace(/tr\d+/g, 'ID');
+    expect(strip(treeSvg(30, { sky: 'night', fruit: true }))).toBe(strip(treeSvg(30, { sky: 'night', fruit: true })));
+    expect(treeSvg(5)).not.toBe(treeSvg(5)); // ids differ, so two trees on one screen never share a gradient
+    expect(count(treeSvg(99, { sky: 'day', fruit: true, season: 'winter' }))).toBeLessThan(400);
+    expect(ORNAMENT_MAX).toBeLessThanOrEqual(30);
+  });
+
+  it('has no CSS variables (the share card draws it as an image) and draws each sky', () => {
+    for (const sky of ['day', 'dawn', 'dusk', 'night', 'none'] as const) {
+      const svg = treeSvg(7, { sky, fruit: true, dark: true });
+      expect(svg).not.toContain('var(');
+      expect(svg.startsWith('<svg')).toBe(true);
+      expect(svg.endsWith('</svg>')).toBe(true);
+      expect(new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('parsererror')).toBeNull();
+    }
+    expect(treeSvg(7, { sky: 'night' })).toContain('#f6efc8'); // the moon
+    expect(treeSvg(7, { fruit: true })).toContain('class="fruit"');
   });
 });
