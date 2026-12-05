@@ -287,6 +287,10 @@ export interface AppState {
   wb?: string;
   /** [app] last day the app was opened */
   lo?: string;
+  /** [app] day the user chose 「今日はここまで」 on home */
+  hd?: string;
+  /** [app] after-study suggestion strength: '' (normal) | 'soft' | 'off' */
+  nudge?: string;
   /** [app] exam date already looked back on, and how past exams felt */
   exd?: string;
   exh?: { d: string; f: string }[];

@@ -73,3 +73,15 @@ body.focusing .timer { font-size: 64px; }
 /* [app] quiz: large answer targets within thumb reach (Fitts's law) */
 #qc .opt { min-height: 52px; font-size: 17px; }
 #fb > .card > button:first-of-type { width: 100%; min-height: 48px; }
+
+/* [app] next-step card: one accent line on the left (like the rest of the flat design), padded text */
+.nxt { border-left: 3px solid var(--ac); padding-left: 12px; padding-right: 4px; }
+.nxt .big { font-size: 24px; margin: 4px 0; }
+.nxt-t { font-size: 18px; font-weight: 700; margin: 2px 0; }
+.nxt-soft, .nxt-done, .nxt-line { border-left-color: var(--bd); }
+.nxt-line { padding-top: 12px; padding-bottom: 12px; }
+.nxt-go { width: 100%; min-height: 48px; margin-top: 10px; }
+.nxt-alt { margin-top: 8px; gap: 4px 12px; flex-wrap: wrap; align-items: center; }
+.nxt-alt button.x, .nxt-bk button.x, .nxt-line button.x { min-height: 44px; padding: 10px 4px; font-size: 14px; }
+.nxt-alt button.alt { min-height: 44px; }
+.nxt-bk { padding: 0 0 12px 15px; border-left: 3px solid transparent; }

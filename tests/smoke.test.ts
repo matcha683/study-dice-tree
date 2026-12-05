@@ -143,7 +143,7 @@ describe('Study Dice Tree engine', () => {
     // Make it due today: the quiz must pick it first and home must count it.
     _state().q[id].due = today;
     g().go('home');
-    expect(main().textContent).toContain('今日の復習');
+    expect(main().textContent).toContain('復習の予定と通知');
     expect(main().textContent).toMatch(/[1-9]\d*問/);
     (z as { cur: unknown }).cur = null; // the quiz never repeats the question just shown
     (z as unknown as { rc: string[] }).rc = []; // nor one answered in the last 3 questions
@@ -277,7 +277,6 @@ describe('Study Dice Tree engine', () => {
 
   it('2分だけ starts a quick session and offers to keep going', () => {
     g().go('home');
-    expect(main().textContent).toContain('2分だけ');
     g().qk2();
     expect(_state().sess).toMatchObject({ mode: 'time', target: 2, q: 1 });
     expect(main().querySelector('h1')?.textContent).toBe('勉強中');
@@ -307,7 +306,7 @@ describe('Study Dice Tree engine', () => {
     g().qk1();
     expect(main().textContent).toContain('1問だけモード');
     click('#o0');
-    expect(document.getElementById('fb')?.textContent).toContain('ここでやめる');
+    expect(document.getElementById('fb')?.textContent).toContain('ここでおわる');
     g().oneStop();
     expect(main().querySelector('h1')?.textContent).toBe('ホーム');
   });
@@ -624,6 +623,71 @@ describe('Study Dice Tree engine', () => {
     g().go('home');
     expect(main().textContent).toContain('今日の復習はおわりです');
     Object.assign(st, keep);
+  });
+
+  it('next-step card: soft after studying, 「十分」 when enough, and it can be folded for today', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { q: st.q, nx: st.nx, dm: st.dm, hd: st.hd, nudge: st.nudge, wd: st.wd, sess: st.sess };
+    st.q = {};
+    delete st.nx;
+    st.sess = null;
+    st.wd = 7;
+    const card = () => main().querySelector('.nxt') as HTMLElement;
+    // before studying: one primary action, the alternatives do not repeat it
+    st.dm = {};
+    g().go('home');
+    expect(card().querySelector('.nxt-go')?.textContent).toBe('2分だけやる');
+    expect([...card().querySelectorAll('.nxt-alt button')].map((b) => b.textContent)).not.toContain('2分だけ');
+    // studied a little: facts first, no big button, 「今日はここまで」 beside the option
+    st.dm = { [appDay()]: 10 };
+    g().go('home');
+    expect(card().textContent).toContain('今日は10分。おつかれさまでした');
+    expect(card().querySelector('.nxt-go')).toBeNull();
+    expect(card().textContent).toContain('今日はここまで');
+    // enough for today
+    st.dm = { [appDay()]: 45 };
+    g().go('home');
+    expect(card().textContent).toContain('今日はここまでで十分です');
+    // fold for the rest of the day
+    g().hdSet(true);
+    expect(card().textContent).toContain('今日 45分 ✓');
+    expect(st.hd).toBe(appDay());
+    g().hdSet(false);
+    expect(card().textContent).toContain('今日はここまでで十分です');
+    // 「勧めない」: one line right after studying
+    st.nudge = 'off';
+    st.dm = { [appDay()]: 5 };
+    g().go('home');
+    expect(card().textContent).toContain('今日 5分 ✓');
+    expect(card().textContent).not.toContain('元に戻す'); // nothing the user chose, so nothing to undo
+    // resting before studying: no check mark for 0 minutes
+    st.nudge = undefined;
+    st.dm = {};
+    g().go('home');
+    g().hdSet(true);
+    expect(card().textContent).toContain('今日はお休み');
+    expect(card().textContent).not.toContain('✓');
+    // reviews due are never folded away
+    g().go('quiz');
+    const qid = (window as unknown as { Z: { cur: { id: string } } }).Z.cur.id;
+    st.q = { [qid]: { a: 1, c: 1, due: appDay(), n: 1 } as never };
+    g().go('home');
+    expect(card().textContent).toMatch(/復習 \d+問/);
+    delete st.hd;
+    Object.assign(st, keep);
+  });
+
+  it('home stats skip an unset exam date and section titles are not repeated', () => {
+    const st = _state();
+    const keep = st.exam;
+    st.exam = '';
+    g().go('home');
+    expect(main().textContent).not.toContain('試験まで');
+    expect(main().textContent).toContain('今日の勉強');
+    const rv = [...main().querySelectorAll('details')].find((d) => d.querySelector('summary')?.textContent === '復習の予定と通知') as HTMLElement;
+    expect(rv.querySelector('h2')).toBeNull();
+    st.exam = keep;
   });
 
   it('weekly summary story and the pull-back guide are sent to React', () => {
