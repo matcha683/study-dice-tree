@@ -69,3 +69,7 @@
 /* [app] full-screen focus: the tab bar is hidden while a focus session runs (engine toggles body.focusing) */
 body.focusing nav { display: none; }
 body.focusing .timer { font-size: 64px; }
+
+/* [app] quiz: large answer targets within thumb reach (Fitts's law) */
+#qc .opt { min-height: 52px; font-size: 17px; }
+#fb > .card > button:first-of-type { width: 100%; min-height: 48px; }

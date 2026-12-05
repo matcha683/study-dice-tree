@@ -161,21 +161,25 @@ describe('Study Dice Tree engine', () => {
     expect(document.getElementById('hxGain')?.textContent).toMatch(/^\+\d+分の経験値$/);
   });
 
-  it("asks once a day whether today's material is decided; 決まっていない opens the roulette tab", () => {
+  it("asks once a day in the next-step card whether today's material is decided; 決まっていない opens the roulette tab", () => {
     closeAnyPop();
-    _state().ob = true; // first-run setup done
-    _state().wk = '9999-12-31'; // no weekly summary pending (one pop per launch)
-    _state().tdq = '';
-    document.dispatchEvent(new Event('visibilitychange'));
-    const pop = document.getElementById('pop');
-    expect(pop?.textContent).toContain('今日の教材は決まっていますか');
-    const no = [...(pop as HTMLElement).querySelectorAll('button')].find((b) => b.textContent === '決まっていない') as HTMLElement;
+    const st = _state();
+    const keep = { mat: st.mat, q: st.q, nx: st.nx, dm: st.dm };
+    st.mat = [{ id: 1, sub: '簿記2級', name: 'テキスト' } as (typeof st.mat)[number]];
+    st.q = {}; // no reviews due
+    delete st.nx;
+    st.dm = {};
+    st.tdq = '';
+    g().go('home');
+    expect(main().textContent).toContain('今日の教材は決まっていますか');
+    expect(document.getElementById('pop')).toBeNull(); // no pop: asked inside the card
+    const no = [...main().querySelectorAll('button')].find((b) => b.textContent?.startsWith('決まっていない')) as HTMLElement;
     no.click();
-    expect(document.getElementById('pop')).toBeNull();
     expect(main().querySelector('h1')?.textContent).toBe('教材');
-    // asked already today: no second time
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(document.getElementById('pop')).toBeNull();
+    expect(st.tdq).toBe(appDay());
+    g().go('home');
+    expect(main().textContent).not.toContain('今日の教材は決まっていますか'); // once a day
+    Object.assign(st, keep);
   });
 
   it('restores a backup', () => {
@@ -241,11 +245,31 @@ describe('Study Dice Tree engine', () => {
     expect(pop.textContent).toContain('インスタ見たい'); // あとで箱 is shown here
     g().fcSet(4);
     (document.getElementById('rfRc') as HTMLTextAreaElement).value = '仕入は費用';
+    (document.getElementById('rfNx') as HTMLInputElement).value = 'p.36の例題3から';
     g().refSave(0);
     expect(_state().logs[0]).toMatchObject({ in: '仕訳を10問', lv: 0, fc: 4, rc: '仕入は費用' });
     expect(_state().fr).toBeNull();
-    expect(main().querySelector('h1')?.textContent).toBe('ホーム');
+    // a pomodoro: back to the timer, and the break starts by itself (not a focus session)
+    expect(main().querySelector('h1')?.textContent).toBe('集中');
+    expect(_state().pm).toMatchObject({ run: true, ph: 'b' });
     expect(document.body.classList.contains('focusing')).toBe(false);
+    g().pRes();
+    _state().pm.ph = 'w';
+    // 「次はここから」 leads the home card and fills the next ritual
+    expect(_state().nx).toBe('p.36の例題3から');
+    _state().q = Object.fromEntries(Object.entries(_state().q).map(([k, v]) => [k, { ...v, due: '2999-01-01' }]));
+    g().go('home');
+    expect(main().textContent).toContain('次はここから');
+    g().nxDone(); // 「これは済んだ」
+    expect(_state().nx).toBeUndefined();
+    _state().nx = 'p.36の例題3から';
+    g().pTog();
+    expect((document.getElementById('rtIn') as HTMLInputElement).value).toBe('p.36の例題3から');
+    g().rtGo('pomo'); // used up as this session's intention
+    expect(_state().fr?.in).toBe('p.36の例題3から');
+    expect(_state().nx).toBeUndefined();
+    g().pRes();
+    closeAnyPop();
     g().go('log');
     expect(main().textContent).toContain('集中のふり返り');
     expect(main().textContent).toContain('勉強記録カード');
@@ -253,7 +277,7 @@ describe('Study Dice Tree engine', () => {
 
   it('2分だけ starts a quick session and offers to keep going', () => {
     g().go('home');
-    expect(main().textContent).toContain('2分だけやる');
+    expect(main().textContent).toContain('2分だけ');
     g().qk2();
     expect(_state().sess).toMatchObject({ mode: 'time', target: 2, q: 1 });
     expect(main().querySelector('h1')?.textContent).toBe('勉強中');
@@ -289,6 +313,7 @@ describe('Study Dice Tree engine', () => {
   });
 
   it('a confident wrong answer comes back the same day', () => {
+    _state().cfOn = true; // opt-in
     g().go('quiz');
     const z = (window as unknown as { Z: { cur: { id: string; a: number } } }).Z;
     g().cfSet('sure');
@@ -297,6 +322,7 @@ describe('Study Dice Tree engine', () => {
     click('#o' + (z.cur.a === 0 ? 1 : 0));
     expect(_state().q[id].due).toBe(appDay());
     expect(document.getElementById('fb')?.textContent).toContain('今日のうちにもう一度');
+    _state().cfOn = false;
   });
 
   it('reminder text from 「いつ・何を」 and the weekly day goal', () => {
@@ -310,7 +336,7 @@ describe('Study Dice Tree engine', () => {
     g().remDel(0);
     g().wdSet('3');
     expect(_state().wd).toBe(3);
-    expect(main().textContent).toMatch(/\d\/3日/);
+    expect(main().textContent).toMatch(/\d \/ 3日/);
   });
 
   it('first-run setup: subjects, a reminder from 「いつ」, then one question', () => {
@@ -367,7 +393,8 @@ describe('Study Dice Tree engine', () => {
     expect(main().textContent).toContain('直近の正答率');
     g().hOpen('rem', true);
     g().render();
-    expect((main().querySelectorAll('details')[2] as HTMLDetailsElement).open).toBe(true);
+    const rem = [...main().querySelectorAll('details')].find((d) => d.querySelector('summary')?.textContent?.startsWith('学習リマインダー')) as HTMLDetailsElement;
+    expect(rem.open).toBe(true);
     g().hOpen('rem', false);
   });
 
@@ -412,6 +439,7 @@ describe('Study Dice Tree engine', () => {
 
   it('multiple choice: recall first, then the choices; a mistake asks for a one-line explanation', () => {
     _state().rcOff = false;
+    _state().sxOn = true; // opt-in
     _state().focus = [];
     g().go('quiz');
     g().qSetup();
@@ -459,6 +487,143 @@ describe('Study Dice Tree engine', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     expect(_state().xp).toBe(xp);
     expect(_state().streak).toBe(0);
+  });
+
+  it('home review count matches the selected subjects and is capped per day', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { q: st.q, focus: st.focus, rvd: st.rvd, rvMax: st.rvMax };
+    const today = appDay();
+    g().go('quiz');
+    const cats = [...main().querySelectorAll('#qset .tg')].map((b) => b.textContent as string);
+    expect(cats.length).toBeGreaterThan(1);
+    st.q = {};
+    st.focus = [cats[0]];
+    delete st.rvd;
+    st.rvMax = 3;
+    g().go('home');
+    expect(main().textContent).not.toMatch(/復習 \d+問/);
+    // make every question of the first subject due
+    g().go('quiz');
+    const z = (window as unknown as { Z: { cur: { id: string; cat: string } | null } }).Z;
+    for (let i = 0; i < 6; i++) {
+      g().qSetup();
+      if (z.cur) st.q[z.cur.id] = { w: 1, m: false, n: 0, due: today };
+    }
+    const dueInFocus = Object.keys(st.q).length;
+    g().go('home');
+    expect(main().textContent).toContain(`復習 ${Math.min(3, dueInFocus)}問`); // capped at 3
+    // answering a due review counts against the cap
+    g().go('quiz');
+    g().qSetup();
+    click('#o0');
+    expect(_state().rvd?.n).toBe(1);
+    Object.assign(st, keep);
+  });
+
+  it('welcomes the user back after 3+ days without showing the backlog', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { last: st.last, wb: st.wb, rvd: st.rvd, lo: st.lo };
+    st.ob = true;
+    st.last = addDays(appDay(), -6);
+    st.lo = addDays(appDay(), -6); // last opened 6 days ago
+    st.wb = '';
+    document.dispatchEvent(new Event('visibilitychange'));
+    const pop = document.getElementById('pop') as HTMLElement;
+    expect(pop.textContent).toContain('おかえりなさい');
+    expect(pop.textContent).toContain('積み上げは消えていません');
+    expect(st.rvd).toMatchObject({ d: appDay(), n: 0, lim: 5 });
+    g().backGo('home');
+    expect(document.getElementById('pop')).toBeNull();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(document.getElementById('pop')?.textContent || '').not.toContain('おかえりなさい'); // once a day
+    closeAnyPop();
+    Object.assign(st, keep);
+  });
+
+  it('after the exam: look back, how it felt, and the next goal', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { exam: st.exam, exd: st.exd, wd: st.wd, last: st.last, wb: st.wb };
+    st.last = appDay();
+    st.exam = addDays(appDay(), -2);
+    st.exd = '';
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(document.getElementById('pop')?.textContent).toContain('おつかれさまでした');
+    const exam = st.exam;
+    g().exFeel('ふつう');
+    g().exFeel('ふつう'); // asked twice: recorded once
+    expect(st.exh?.filter((x) => x.d === exam)).toEqual([{ d: exam, f: 'ふつう' }]);
+    g().exNext('light');
+    expect(st.wd).toBe(1);
+    expect(st.exd).toBe(exam);
+    expect(st.exam).toBe(''); // no 「試験まで：終了」 left
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(document.getElementById('pop')?.textContent || '').not.toContain('試験');
+    closeAnyPop();
+    Object.assign(st, keep);
+  });
+
+  it('the weekly goal leads the stats and puts fruit on the tree', () => {
+    const st = _state();
+    const keep = { wd: st.wd, dm: st.dm };
+    st.wd = 1;
+    st.dm = { ...st.dm, [appDay()]: 30 };
+    g().go('home');
+    expect(main().textContent).toContain('1 / 1日');
+    expect(main().querySelectorAll('#hxTree .fruit').length).toBe(5);
+    expect(main().textContent).toContain('木に実がなりました');
+    st.wd = 7;
+    st.dm = {};
+    g().go('home');
+    expect(main().querySelectorAll('#hxTree .fruit').length).toBe(0);
+    Object.assign(st, keep);
+  });
+
+  it('the quiz screen shows only the question; settings are folded', () => {
+    g().go('quiz');
+    const det = document.getElementById('qset') as HTMLDetailsElement;
+    expect(det.open).toBe(false);
+    expect(det.textContent).toContain('出題する分野');
+    expect(det.textContent).toContain('問題をまとめて取り込む');
+    expect(det.textContent).toContain('1日の復習の上限');
+    expect(document.getElementById('cf-sure')).toBeNull(); // confidence is opt-in
+  });
+
+  it('a dice session never starts a paused pomodoro break', () => {
+    closeAnyPop();
+    const st = _state();
+    st.pm.ph = 'b';
+    st.pm.run = false;
+    g().qk2();
+    st.sess!.t = Date.now() - 400_000; // 6+ minutes: the full reflection
+    g().finish();
+    g().refSkip();
+    expect(main().querySelector('h1')?.textContent).toBe('ホーム');
+    expect(st.pm.run).toBe(false);
+    st.pm.ph = 'w';
+  });
+
+  it('says when today\u2019s reviews are done', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { q: st.q, rvd: st.rvd, focus: st.focus, rvMax: st.rvMax };
+    st.focus = [];
+    st.q = {};
+    st.rvMax = 1;
+    st.rvd = undefined;
+    g().go('quiz');
+    const z = (window as unknown as { Z: { cur: { id: string } | null; rc: string[] } }).Z;
+    st.q[(z.cur as { id: string }).id] = { w: 1, m: false, n: 0, due: appDay() };
+    z.cur = null; // the quiz never repeats the question on screen
+    z.rc = [];
+    g().qSetup(); // the due one comes first
+    click('#o0');
+    expect(document.getElementById('fb')?.textContent).toContain('今日の復習はおわりです');
+    g().go('home');
+    expect(main().textContent).toContain('今日の復習はおわりです');
+    Object.assign(st, keep);
   });
 
   it('weekly summary story and the pull-back guide are sent to React', () => {

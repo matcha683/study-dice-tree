@@ -108,6 +108,9 @@ function fix(): void {
   // [app] people who already use the app skip the first-run setup
   if (!S.ob && (S.logs.length || S.xp > 0 || S.mat.length || S.tot)) S.ob = true;
   if (!Array.isArray(S.ra)) S.ra = [];
+  if (S.rvd && !(typeof S.rvd.d === 'string' && typeof S.rvd.n === 'number')) delete S.rvd;
+  if (S.rvMax !== undefined && !(typeof S.rvMax === 'number' && S.rvMax > 0)) delete S.rvMax;
+  if (S.nx !== undefined) S.nx = String(S.nx).slice(0, 60) || undefined;
   scheduleLegacy(S.q, appDay()); // [app] all answered questions are now spaced (older data had none)
   S.ra = S.ra.filter((x) => x === 0 || x === 1).slice(-RECENT_N);
   S.logs.forEach((L) => {
@@ -232,6 +235,21 @@ const lv = (x: number): number => {
 };
 
 const isM = (q: Question): boolean => !!(S.q[q.id] && S.q[q.id].m);
+/** [app] Questions of the selected subjects (all when none is selected or none matches). */
+const qPool = (): Question[] => {
+  const P = pool();
+  if (!S.focus.length) return P;
+  const f = P.filter((q) => S.focus.includes(q.cat));
+  return f.length ? f : P;
+};
+/** [app] Daily review cap: reviews never pile up into a wall (the rest moves to later days). */
+const RV_MAX_DEFAULT = 20;
+const rvLimit = (): number => (S.rvd && S.rvd.d === day() && S.rvd.lim ? S.rvd.lim : S.rvMax || RV_MAX_DEFAULT);
+const rvLeft = (): number => Math.max(0, rvLimit() - (S.rvd && S.rvd.d === day() ? S.rvd.n : 0));
+function rvCount(): void {
+  const t = day();
+  S.rvd = S.rvd && S.rvd.d === t ? { ...S.rvd, n: S.rvd.n + 1 } : { d: t, n: 1 };
+}
 const pool = (): Question[] => BASE.concat(EXTRA, S.custom); // [app] EXTRA: 簿記・基本情報・AI・統計
 const cats = (): string[] => [...new Set(pool().map((q) => q.cat))];
 // [app] Facts instead of the old 合格予測率 (it mixed every subject and counted one correct answer as mastered).
@@ -363,7 +381,7 @@ function toast(t: string): void {
 
 /* -------------------------------------------------------------------- tree */
 
-function tree(L: number): string {
+function tree(L: number, fruit = false): string {
   const l = Math.min(L, 7),
     gx = Math.max(0, Math.floor((L - 7) / 10));
   const h = 14 + l * 14,
@@ -382,6 +400,11 @@ function tree(L: number): string {
     if (l >= 6)
       for (let i = 0; i < 9; i++) {
         s += `<circle cx="${100 + (((i * 37) % 70) - 35) * k * 1.2}" cy="${cy + (((i * 23) % 40) - 18) * k}" r="3" fill="var(--flw)"/>`;
+      }
+    // [app] the weekly goal reached: fruit on the tree
+    if (fruit)
+      for (let i = 0; i < 5; i++) {
+        s += `<circle class="fruit" cx="${100 + (((i * 29) % 56) - 28) * k * 1.2}" cy="${cy + (((i * 17) % 26) - 4) * k}" r="${3.5 + k}" fill="#e0533d"/>`;
       }
     if (l === 7) s += '<circle cx="100" cy="' + (cy - 30) + '" r="5" fill="var(--ac2)"/>';
     for (let i = 0; i < gx; i++)
@@ -495,11 +518,17 @@ function vHome(): string {
   const X = Math.min(S.hx, S.xp),
     l = lv(X),
     ex = S.exam ? gap(S.exam, day()) : null;
-  return `<h1>ホーム</h1>${vNext()}<div class="card" style="position:relative"><div id="hxTree">${tree(l)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div>${S.lf ? `<div class="mut" style="text-align:center">集めた葉 ${S.lf}枚（アプリを離れずに集中できた回数）</div>` : ''}<div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
-<div class="card"><div class="stats"><div><span class="mut">今週の勉強日</span><b>${studyDaysInWeek(S.dm, wkKey())}/${S.wd}日</b></div><div><span class="mut">連続学習</span><b>${S.streak}日</b></div><div><span class="mut">試験まで</span><b>${ex === null ? '未設定' : ex >= 0 ? ex + '日' : '終了'}</b></div><div><span class="mut">直近の正答率</span><b>${accText()}</b></div><div><span class="mut">解いた問題</span><b>${solvedText()}</b></div></div>
-${hSec('set', '目標と設定', `<p class="mut">フリーズ ${S.fz}個。120分勉強するごとに1つ獲得し、1日休んでも連続記録を保てます。1日の区切りは朝4時です（深夜0〜4時の勉強は前の日に記録されます）。</p><label class="mut">週の目標（勉強する日数）<select onchange="wdSet(this.value)">${[1, 2, 3, 4, 5, 6, 7].map((k) => `<option value="${k}" ${S.wd === k ? 'selected' : ''}>週${k}日</option>`).join('')}</select></label><div style="margin:6px 0 12px"><button class="alt" onclick="openSug(false)">今日やることを提案してもらう</button></div><label class="mut">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label>`)}</div>
+  const wdN = studyDaysInWeek(S.dm, wkKey()),
+    wdOk = wdN >= (S.wd || 5);
+  const left = 7 - gap(day(), wkKey()) - (S.dm[day()] > 0 ? 1 : 0),
+    need = (S.wd || 5) - wdN;
+  return `<h1>ホーム</h1>${vNext()}<div class="card"><div class="mut">今週の目標（月曜から）</div><div class="row sp"><b style="font-size:26px">${wdN} / ${S.wd}日</b><span class="mut">${
+    wdOk ? '達成！木に実がなりました' : need > left ? `今週は${wdN}日。無理せず、来週また始めましょう` : `あと${need}日`
+  }</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, (wdN / (S.wd || 5)) * 100)}%"></i></div></div><div class="card" style="position:relative"><div id="hxTree">${tree(l, wdOk)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div>${S.lf ? `<div class="mut" style="text-align:center">集めた葉 ${S.lf}枚（アプリを離れずに集中できた回数）</div>` : ''}<div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
+<div class="card"><div class="stats"><div><span class="mut">試験まで</span><b>${ex === null ? '未設定' : ex >= 0 ? ex + '日' : '終了'}</b></div><div><span class="mut">直近の正答率</span><b>${accText()}</b></div><div><span class="mut">解いた問題</span><b>${solvedText()}</b></div></div>
+${hSec('set', '目標と設定', `<p class="mut">連続学習 ${S.streak}日・フリーズ ${S.fz}個。120分勉強するごとに1つ獲得し、1日休んでも連続記録を保てます。1日の区切りは朝4時です（深夜0〜4時の勉強は前の日に記録されます）。</p><label class="mut">週の目標（勉強する日数）<select onchange="wdSet(this.value)">${[1, 2, 3, 4, 5, 6, 7].map((k) => `<option value="${k}" ${S.wd === k ? 'selected' : ''}>週${k}日</option>`).join('')}</select></label><div style="margin:6px 0"><button class="alt" onclick="openSug(false)">今日やることのおすすめを見る</button></div><label class="mut" style="display:block;margin-top:8px">試験日<input type="date" value="${S.exam}" onchange="S.exam=this.value;save();render()"></label>`)}</div>
 ${calRecs().length ? `<div class="card"><h2>カレンダーからのおすすめ</h2>${calRecs().slice(0, 3).map((r) => `<div style="padding:4px 0">${esc(r)}</div>`).join('')}</div>` : ''}
-<div class="card">${vReview()}</div>
+<div class="card">${hSec('rv', '復習の予定と通知', vReview())}</div>
 <div class="card">${hSec('ms', 'マイルストーンと今日の目標', vMs())}</div>
 <div class="card">${hSec('rem', `学習リマインダー（${S.rem.filter((r) => r.on).length}件）`, vRem())}</div>
 <div class="card">${hSec('tree', '分野別の学習内容', vTree())}</div>`;
@@ -517,11 +546,7 @@ const Z: {
 function pick(): Question {
   const h = new Date().getHours(),
     pt = h >= 6 && h < 18 ? 'q' : 'd';
-  let P = pool();
-  if (S.focus.length) {
-    const f = P.filter((q) => S.focus.includes(q.cat));
-    if (f.length) P = f;
-  }
+  const P = qPool(); // [app] the same pool is used to count reviews on home
   const ab: Record<string, number> = {};
   P.forEach((q) => {
     if (isM(q)) ab[q.cat] = Math.max(ab[q.cat] || 0, q.d || 1);
@@ -533,7 +558,7 @@ function pick(): Question {
   const cur = Z.cur && Z.cur.id;
   // [app] Questions due for review come first (oldest due date first).
   const today = day(),
-    due = P.filter((q) => q.id !== cur && !Z.rc.includes(q.id) && isDue(S.q[q.id], today));
+    due = rvLeft() > 0 ? P.filter((q) => q.id !== cur && !Z.rc.includes(q.id) && isDue(S.q[q.id], today)) : []; // [app] daily cap
   if (due.length) return due.map((q): [string, number, Question] => [S.q[q.id].due as string, Math.random(), q]).sort((a, b) => (a[0] === b[0] ? a[1] - b[1] : a[0] < b[0] ? -1 : 1))[0][2];
   let C = P.filter((q) => !isM(q) && q.id !== cur);
   if (!C.length) C = P.filter((q) => q.id !== cur);
@@ -553,13 +578,17 @@ function pick(): Question {
 function vQuiz(): string {
   const h = new Date().getHours(),
     m = h >= 6 && h < 18 ? '昼モード：一問一答' : '夜モード：じっくり問題';
-  return `<h1>問題</h1>${Z.one ? '<div class="card"><b>1問だけモード</b>：1問解いたら、やめても大丈夫です。</div>' : ''}<div class="mut">出題する分野（未選択の場合は全分野）</div><div style="margin:4px 0 10px">${cats()
+  return `<h1>問題</h1>${Z.one ? '<div class="card"><b>1問だけモード</b>：1問解いたら、やめても大丈夫です。</div>' : ''}<div class="row sp mut"><span>${S.focus.length ? esc(S.focus.join('・')) : '全分野'}　${m}</span><span>今回 ${Z.n}問${rvDue() ? '　復習 ' + rvDue() + '問' : ''}</span></div><div class="card" id="qc"></div><div id="fb"></div>
+<details class="card" id="qset" ${HO.qset ? 'open' : ''} ontoggle="hOpen('qset',this.open)"><summary><b>⋯ 出題の設定・問題の追加</b></summary><div class="mut">出題する分野（未選択の場合は全分野）</div><div style="margin:4px 0 10px">${cats()
     .map((c, i) => `<button class="tg ${S.focus.includes(c) ? 'on' : ''}" onclick="togF(${i})">${esc(c)}</button>`)
-    .join('')}</div><div class="mut">これまでの理解度から、1〜2段階先の問題を優先して出題します。</div><div class="row sp mut" style="margin-top:8px"><span>${m}</span><span>今回 ${Z.n}問${rvDue() ? '　復習 ' + rvDue() + '問' : ''}</span></div><div class="card" id="qc"></div><div id="fb"></div>
+    .join('')}</div><div class="mut">これまでの理解度から、1〜2段階先の問題を優先して出題します。</div>
+<label class="row mut" style="margin:6px 0"><input type="checkbox" ${S.cfOn ? 'checked' : ''} onchange="S.cfOn=this.checked;save();qSetup()">答える前に自信（確実／たぶん／勘）を選ぶ</label>
+<label class="row mut" style="margin:6px 0"><input type="checkbox" ${S.sxOn ? 'checked' : ''} onchange="S.sxOn=this.checked;save()">間違えたら、なぜかを1行で書く</label>
+<label class="mut">1日の復習の上限<select onchange="S.rvMax=+this.value;if(S.rvd)delete S.rvd.lim;save();render()">${[10, 20, 30, 50, 9999].map((k) => `<option value="${k}" ${(S.rvMax || RV_MAX_DEFAULT) === k ? 'selected' : ''}>${k === 9999 ? '上限なし' : k + '問'}</option>`).join('')}</select></label>
 ${hasAI() ? `<div class="card"><h2>問題をClaudeに作ってもらう</h2><textarea id="gp" rows="2" placeholder="例：日商簿記2級の問題を追加して"></textarea><div class="row" style="margin-top:6px"><button id="gb" onclick="gen()">生成して追加</button><button class="alt" onclick="if(confirm('追加した問題をすべて削除しますか？')){S.custom=[];save();render()}">追加分を全削除</button></div><div class="row" style="margin-top:6px"><button class="alt" onclick="$('#gf').click()">参考書を撮影して問題を作る</button><input id="gf" type="file" accept="image/*" multiple hidden onchange="genImg(this.files)"></div><div class="mut" id="gs">追加済み ${S.custom.length}問</div><p class="mut">内容に合わせて、四択・○×・数値入力・表埋め（仕訳など）・並べ替え・図の選択から出題方式を自動で選びます。内容は公式教材でも確認してください。</p></div>` : ''}
-<label class="row mut" style="margin:8px 0"><input type="checkbox" ${S.rcOff ? '' : 'checked'} onchange="S.rcOff=!this.checked;save();qSetup()">選択肢を見る前に、答えを思い浮かべる（思い出す練習）</label>
+<label class="row mut" style="margin:6px 0"><input type="checkbox" ${S.rcOff ? '' : 'checked'} onchange="S.rcOff=!this.checked;save();qSetup()">選択肢を見る前に、答えを思い浮かべる（思い出す練習）</label>
 ${vImport()}
-<details class="card"><summary><b>マイ問題を追加</b></summary><p class="mut">自分の参考書の内容を四択にして追加できます。</p><input id="nq" placeholder="問題文"><div style="height:6px"></div><input id="n0" placeholder="選択肢1（正解にする場合は下で選択）"><input id="n1" placeholder="選択肢2" style="margin-top:6px"><input id="n2" placeholder="選択肢3" style="margin-top:6px"><input id="n3" placeholder="選択肢4" style="margin-top:6px"><div class="row" style="margin-top:6px"><select id="na" style="flex:1"><option value="0">正解：1</option><option value="1">正解：2</option><option value="2">正解：3</option><option value="3">正解：4</option></select><button onclick="addQ()">追加</button></div></details>`;
+<details class="card"><summary><b>マイ問題を追加</b></summary><p class="mut">自分の参考書の内容を四択にして追加できます。</p><input id="nq" placeholder="問題文"><div style="height:6px"></div><input id="n0" placeholder="選択肢1（正解にする場合は下で選択）"><input id="n1" placeholder="選択肢2" style="margin-top:6px"><input id="n2" placeholder="選択肢3" style="margin-top:6px"><input id="n3" placeholder="選択肢4" style="margin-top:6px"><div class="row" style="margin-top:6px"><select id="na" style="flex:1"><option value="0">正解：1</option><option value="1">正解：2</option><option value="2">正解：3</option><option value="3">正解：4</option></select><button onclick="addQ()">追加</button></div></details></details>`;
 }
 const shuf = <T>(a: T[]): T[] =>
   a.map((x): [number, T] => [Math.random(), x]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
@@ -603,7 +632,7 @@ function qSetup(): void {
   // [app] recall first: the choices stay hidden until the user has an answer in mind
   if ((k === 'mc' || k === 'img') && !S.rcOff)
     b = `<div id="rvw"><p class="mut">選択肢を見る前に、答えを頭の中で思い浮かべてください。</p><button class="alt" id="rvl" onclick="qReveal()">思い浮かべた → 選択肢を見る</button></div><div id="chs" hidden>${b}</div>`;
-  $('#qc').innerHTML = `<div class="mut">${esc(q.cat)}${q.sub ? ' › ' + esc(q.sub) : ''}　難易度${q.d || 1}${isDue(r, day()) ? '　<b style="color:var(--ac2)">復習</b>' : r && r.w && !r.m ? '　苦手問題' : ''}</div><p style="font-weight:700;margin:6px 0;white-space:pre-wrap">${esc(q.q)}</p>${cfHtml()}${b}`;
+  $('#qc').innerHTML = `<div class="mut">${esc(q.cat)}${q.sub ? ' › ' + esc(q.sub) : ''}　難易度${q.d || 1}${isDue(r, day()) ? '　<b style="color:var(--ac2)">復習</b>' : r && r.w && !r.m ? '　苦手問題' : ''}</div><p style="font-weight:700;margin:6px 0;white-space:pre-wrap">${esc(q.q)}</p>${S.cfOn ? cfHtml() : ''}${b}`;
   $('#fb').innerHTML = '';
   if (k === 'order') oR();
 }
@@ -690,7 +719,13 @@ function fin(ok: boolean, extra: string): void {
     beep(180, 0.25);
     vib([80, 40, 80]);
   }
+  const wasDue = isDue(r, day());
   applyReview(r, ok, day(), Z.cf); // [app] confidence adjusts the schedule
+  if (wasDue) {
+    rvCount();
+    if (rvDue() === 0)
+      msg += `<div class="crit">今日の復習はおわりです。おつかれさまでした</div><button class="alt" style="margin:4px 0 8px" onclick="go('home')">ホームへ戻る</button>`;
+  }
   Z.rc = [q.id, ...Z.rc].slice(0, 3);
   if (!ok && Z.cf === 'sure') msg += '<div class="mut">自信があったのに違った問題は、今が覚えどきです。今日のうちにもう一度出します。</div>';
   if (ok && Z.cf === 'guess') msg += '<div class="mut">勘で当たった問題は、明日もう一度出します。</div>';
@@ -699,7 +734,7 @@ function fin(ok: boolean, extra: string): void {
   S.ra = [...(S.ra || []), ok ? 1 : 0].slice(-RECENT_N);
   save();
   const ra = recentAcc();
-  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>${ra ? `　直近${ra.n}問の正答率 ${ra.pct}%` : ''}<p class="mut">${extra || ''}${esc(q.e || '')}${nextLabel(r) ? `<br>${nextLabel(r)}` : ''}</p>${sxHtml(ok, r)}<button onclick="qSetup()">次の問題（↑スワイプ / →キー）</button>${Z.one ? '<button class="alt" onclick="oneStop()" style="margin-left:8px">ここでやめる</button>' : ''}</div>`;
+  $('#fb').innerHTML = `<div class="card">${msg}<b>${ok ? '正解' : '不正解'}</b>${ra ? `　直近${ra.n}問の正答率 ${ra.pct}%` : ''}<p class="mut">${extra || ''}${esc(q.e || '')}${nextLabel(r) ? `<br>${nextLabel(r)}` : ''}</p>${sxHtml(ok, r)}<button onclick="qSetup()">${Z.one ? '続けて解く' : '次の問題'}</button>${Z.one ? '<button class="alt" onclick="oneStop()" style="margin-left:8px">ここでやめる</button>' : ''}</div>`;
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- validates untrusted AI JSON
 function norm(r: any): Question | null {
@@ -836,7 +871,7 @@ function cardRate(k: number): void {
 
 /* the user's own explanation after a mistake (self-explanation) */
 const sxHtml = (ok: boolean, r: { x?: string }): string =>
-  ok
+  ok || !S.sxOn
     ? r.x
       ? `<div class="mut" style="margin-bottom:8px">前に書いた自分の説明：${esc(r.x)}</div>`
       : ''
@@ -1013,7 +1048,8 @@ function start(): void {
   // [app] 10-second ritual first (intention, checklist); it calls start() again
   if (!S.fr) {
     if (!S.rtOff) return openRitual('dice');
-    S.fr = newRun('', Date.now());
+    S.fr = newRun(S.nx || '', Date.now());
+    delete S.nx;
     if (S.amb && isAmbientKind(S.amb)) startAmbient(S.amb);
   }
   S.sess = { mode: D.mode, target: t, t: Date.now(), n: D.n, lab: selLabel() };
@@ -1309,7 +1345,8 @@ function pTog(): void {
     // [app] 10-second ritual before a new focus phase (not when resuming); it calls pTog() again
     if (work && !p.act && !S.fr) {
       if (!S.rtOff) return openRitual('pomo');
-      S.fr = newRun('', n);
+      S.fr = newRun(S.nx || '', n);
+      delete S.nx;
       if (S.amb && isAmbientKind(S.amb)) startAmbient(S.amb);
     }
     p.end = n + p.left * 1000;
@@ -1344,7 +1381,7 @@ function pNext(done: boolean): void {
   save();
   void cancelTimer('pomo'); // [app]
   render();
-  if (logged) showReflection(pomoRef); // [app] then home, where the XP bar rises
+  if (logged) showReflection(pomoRef, '', true); // [app] then the break (or home)
 }
 function pRes(): void {
   const p = S.pm;
@@ -1591,15 +1628,20 @@ function levelUp(l: number): Promise<void> {
 
 /* ------------------------------------------------------- [app] review */
 
-const rvIds = (): string[] => pool().map((q) => q.id);
-const rvDue = (): number => dueCount(S.q, rvIds(), day());
+const rvIds = (): string[] => qPool().map((q) => q.id);
+/** [app] Reviews to do today: due questions in the selected subjects, at most the daily cap. */
+const rvDue = (): number => Math.min(dueCount(S.q, rvIds(), day()), rvLeft());
 const vReview = (): string => {
   const n = rvDue(),
-    tomorrow = dueCount(S.q, rvIds(), addDays(day(), 1)) - n;
+    raw = dueCount(S.q, rvIds(), day()),
+    // the backlog is never shown as a wall: tomorrow is capped like today
+    tomorrow = Math.min(dueCount(S.q, rvIds(), addDays(day(), 1)) - n, S.rvMax || RV_MAX_DEFAULT);
   return `<h2>今日の復習</h2>${
     n
       ? `<div class="row sp"><span class="big">${n}問</span><button class="squish" style="border-radius:12px" onclick="go('quiz')">復習する</button></div>`
-      : '<p class="mut">今日復習する問題はありません。</p>'
+      : raw || (S.rvd && S.rvd.d === day() && S.rvd.n > 0)
+        ? `<p class="mut">今日の復習はおわりです。おつかれさまでした。${raw ? '残りは明日以降に出します。' : ''}</p>`
+        : '<p class="mut">今日復習する問題はありません。</p>'
   }${tomorrow > 0 ? `<div class="mut">明日の復習 ${tomorrow}問</div>` : ''}<p class="mut">解いた問題はすべて、忘れかけたころに「問題」タブで優先して出題されます。正解するたびに 3日 → 7日 → 14日 → 30日 → 60日 → 120日 → 240日と間隔が広がり、間違えると翌日からやり直しです。</p>${
     isNative()
       ? `<label class="row mut"><input type="checkbox" ${S.rvOn ? 'checked' : ''} onchange="rvSet('on',this.checked)">復習がある日に通知する</label>${S.rvOn ? `<label class="mut">通知の時刻<input type="time" value="${esc(S.rvTm)}" onchange="rvSet('tm',this.value)"></label>` : ''}`
@@ -1618,11 +1660,12 @@ function reviewNext(now: Date = new Date()): { at: number; count: number } | nul
   const m = /^(\d{1,2}):(\d{2})$/.exec(S.rvTm || '');
   if (!S.rvOn || !m) return null;
   const at = (d: string): number => appDayTime(d, +m[1], +m[2]).getTime();
-  const t = day(now),
-    cToday = dueCount(S.q, rvIds(), t);
+  const cap = S.rvMax || RV_MAX_DEFAULT,
+    t = day(now),
+    cToday = Math.min(dueCount(S.q, rvIds(), t), rvLeft());
   if (now.getTime() < at(t) && cToday > 0) return { at: at(t), count: cToday };
   const tm = addDays(t, 1),
-    c = dueCount(S.q, rvIds(), tm);
+    c = Math.min(dueCount(S.q, rvIds(), tm), cap);
   return c > 0 ? { at: at(tm), count: c } : null;
 }
 function syncReview(): void {
@@ -1631,22 +1674,10 @@ function syncReview(): void {
 
 /* ------------------------------------------ [app] today's material prompt */
 
-/** Once a day on launch: 「今日の教材は決まっていますか？」 */
-function askMaterial(): void {
-  const t = day();
-  if (S.tdq === t || S.sess || S.pm.run) return;
-  if (document.getElementById('pop')) return; // one pop at a time: asked on the next launch instead
-  S.tdq = t;
-  save();
-  popBox(
-    `<div class="mut">${dl(t)}</div><div class="big" style="margin:8px 0">今日の教材は決まっていますか？</div>${
-      S.mat.length
-        ? `<select id="tdqSel" aria-label="今日の教材"><option value="">（教材を選ぶ）</option>${S.mat.map((m) => `<option value="${m.id}" ${S.sel.m === m.id ? 'selected' : ''}>${esc(mLabel(m))}</option>`).join('')}</select>`
-        : '<p class="mut">「教材」タブで教材・科目を登録すると、ここで選んだり、ルーレットで決めたりできます。</p>'
-    }<div class="row" style="margin-top:18px"><button class="squish" style="border-radius:12px" onclick="tdqYes()">決まっている</button><button class="alt" onclick="tdqNo()">決まっていない</button></div>`,
-  );
-}
+/** 「今日の教材は決まっていますか？」 is answered in the 「次にやること」 card (once a day, S.tdq). */
 function tdqYes(): void {
+  S.tdq = day(); // [app] answered (now asked in the 「次にやること」 card)
+  save();
   const el = document.getElementById('tdqSel') as HTMLSelectElement | null;
   if (el && el.value) {
     S.sel.m = +el.value;
@@ -1658,6 +1689,8 @@ function tdqYes(): void {
   render();
 }
 function tdqNo(): void {
+  S.tdq = day();
+  save();
   closePop();
   tab = 'mat';
   render();
@@ -1753,7 +1786,7 @@ const takeSkipSc = (): boolean => {
 };
 const RITUAL_CHECKS = ['スマホの通知を切った（集中モード・おやすみモード）', 'SNSのアプリを閉じた', '水と筆記用具を用意した'];
 function openRitual(kind: 'pomo' | 'dice'): void {
-  popBox(`<div class="mut">集中の準備（10秒）</div><div class="big" style="margin:6px 0">この時間で、何をやりますか？</div><input id="rtIn" maxlength="60" placeholder="例：仕訳を10問／教科書 p.30〜35">
+  popBox(`<div class="mut">集中の準備（10秒）</div><div class="big" style="margin:6px 0">この時間で、何をやりますか？</div><input id="rtIn" maxlength="60" value="${esc(S.nx || '')}" placeholder="例：仕訳を10問／教科書 p.30〜35">
 ${S.rtSeen ? '' : `<div class="mut" style="margin:12px 0 4px">できたらチェック（任意。この確認は初回だけです）</div>${RITUAL_CHECKS.map((t) => `<label class="row"><input type="checkbox">${t}</label>`).join('')}`}
 ${S.fsc ? `<label class="row" style="margin-top:6px"><input type="checkbox" id="rtFm" checked>iPhoneの集中モードもオンにする（ショートカット「${esc(S.fsc)}」）</label>` : ''}
 <label class="row mut" style="margin-top:6px"><input type="checkbox" id="rtOff">次からこの準備を省略する</label>
@@ -1764,6 +1797,7 @@ function rtGo(kind: string): void {
   if (checked('rtOff')) S.rtOff = true;
   S.rtSeen = true;
   S.fr = newRun(inputVal('rtIn'), now);
+  delete S.nx; // [app] used as this session's intention
   if (checked('rtFm') && S.fsc) {
     S.fr.ig = now + SHORTCUT_GRACE_MS; // the shortcut switches apps: not a leave
     skipSc = true;
@@ -1901,10 +1935,37 @@ function dropFocus(): void {
   void cancelAwayNotice();
 }
 let refFc = 0;
-function showReflection(r: SessionResult | null, note = ''): void {
-  tab = 'home'; // the session view (and body.focusing) must not stay behind the reflection
+/** Where to go after the reflection: the timer when a pomodoro break is next, else home. */
+let refPomo = false;
+const breakNext = (): boolean => refPomo && S.pm.mode === 'p' && S.pm.ph !== 'w' && !S.pm.run && !S.sess;
+function afterReflection(): void {
+  const brk = breakNext();
+  refPomo = false;
+  if (brk) {
+    tab = 'pomo';
+    render();
+    pTog(); // the break starts by itself; the next focus phase still starts with the user's tap
+    toast(S.pm.ph === 'l' ? '長い休憩です。目を閉じたり、少し歩いたりしましょう' : '休憩です。スマホから目を離して、目を休めましょう');
+    return;
+  }
+  tab = 'home';
   render();
+}
+function showReflection(r: SessionResult | null, note = '', fromPomo = false): void {
+  refPomo = fromPomo;
+  refFc = 0; // [app] a rating from an earlier reflection must not leak into this log
+  tab = breakNext() ? 'pomo' : 'home'; // the session view (and body.focusing) must not stay behind the reflection
+  render();
+  if (r && r.quick && r.sec < 300) {
+    // [app] a 2-minute start gets a light 「続ける？」 instead of the 30-second reflection
+    return popBox(
+      `<div class="mut">おつかれさまでした</div><div class="big" style="margin:4px 0">${fmtSec(r.sec)} できました</div><p class="mut">始められたことが一番大事です。このまま続けますか？</p><div class="row" style="margin-top:12px"><button class="squish" style="border-radius:12px" onclick="refSave(10)">もう少し続ける（10分）</button><button class="alt" onclick="refSkip()">ここでおわる</button></div>`,
+      true,
+    );
+  }
   if (!r || S.rfOff) {
+    if (breakNext()) afterReflection();
+    else refPomo = false;
     if (r && r.bonus) toast(`アプリを離れずに集中できました。葉が1枚増えました（+${r.bonus}分）`);
     else if (note) toast(note);
     return;
@@ -1914,8 +1975,9 @@ function showReflection(r: SessionResult | null, note = ''): void {
 <div class="mut">${r.lv ? `アプリを離れた回数：${r.lv}回` : 'アプリを離れずに集中できました'}${r.bonus ? `<br><b style="color:var(--ac)">葉が1枚増えました（+${r.bonus}分）</b>` : ''}</div>
 <div style="margin-top:12px"><b>30秒ふり返り</b><span class="mut">（教材を見ずに）</span></div><textarea id="rfRc" rows="3" maxlength="300" placeholder="今覚えたことを、思い出して1〜3つ書く"></textarea>
 <div class="mut" style="margin-top:8px">集中できた度合い</div><div class="num">${[1, 2, 3, 4, 5].map((k) => `<button id="fc${k}" onclick="fcSet(${k})">${k}</button>`).join('')}</div>
+<div class="mut" style="margin-top:8px">次はここから（次に始めるときの最初の一手）</div><input id="rfNx" maxlength="60" value="${esc(S.nx || '')}" placeholder="例：p.36の例題3から／仕訳の問題の続き">
 ${(S.box || []).length ? `<div style="margin-top:10px"><b>あとで箱</b><div id="rfBox">${boxList()}</div></div>` : ''}
-<div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="refSave(0)">記録してホームへ</button>${r.quick ? '<button class="alt" onclick="refSave(10)">もう少し続ける（10分）</button>' : ''}<button class="alt" onclick="refSkip()">スキップ</button></div>`, true);
+<div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="refSave(0)">記録する</button>${r.quick ? '<button class="alt" onclick="refSave(10)">もう少し続ける（10分）</button>' : ''}<button class="alt" onclick="refSkip()">スキップ</button></div>`, true);
 }
 function fcSet(k: number): void {
   refFc = k;
@@ -1928,16 +1990,19 @@ function refSave(more: number): void {
     if (rc) L.rc = rc;
     if (refFc) L.fc = refFc;
   }
+  if (document.getElementById('rfNx')) {
+    const nx = inputVal('rfNx').trim().slice(0, 60);
+    if (nx) S.nx = nx;
+    else delete S.nx;
+  }
   save();
   closePop();
   if (more) return startQuick(more);
-  tab = 'home';
-  render();
+  afterReflection();
 }
 function refSkip(): void {
   closePop();
-  tab = 'home';
-  render();
+  afterReflection();
 }
 
 /* 2分だけ / 1問だけ */
@@ -2044,10 +2109,17 @@ function wrapCheck(): boolean {
  * (A reminder that is due right now is shown first by chkRem and takes the slot.)
  */
 function launchPop(): void {
+  const prevOpen = S.lo;
+  if (S.lo !== day()) {
+    S.lo = day(); // [app] last day the app was opened (for 「おかえりなさい」)
+    store();
+  }
   if (focusing() || document.getElementById('pop')) return;
   if (!S.ob) return openOnboard();
-  if (wrapCheck()) return;
-  askMaterial();
+  if (backCheck(prevOpen)) return;
+  if (examCheck()) return;
+  wrapCheck();
+  // today's material is asked inside the 「次にやること」 card (no extra pop)
 }
 function wrapShow(): void {
   showWrap(weekSummary(S.agg, S.logs, addDays(wkKey(), -7)));
@@ -2142,7 +2214,7 @@ interface NextStep {
   title: string;
   sub: string;
   btn: string;
-  act: 'focus' | 'review' | 'pomo' | 'quick' | 'one';
+  act: 'focus' | 'review' | 'pomo' | 'quick' | 'one' | 'mat';
 }
 /** The one thing to do now (review first: forgetting does not wait). */
 function nextStep(): NextStep {
@@ -2151,6 +2223,8 @@ function nextStep(): NextStep {
     min = Math.round(S.dm[day()] || 0),
     m = S.mat.find((x) => x.id === S.sel.m);
   if (n) return { kicker: '次にやること', title: `復習 ${n}問`, sub: '忘れかけた今が、思い出しどきです。', btn: '復習を始める', act: 'review' };
+  if (S.nx) return { kicker: '次はここから（前回の自分が決めたこと）', title: S.nx, sub: '始めると、これが今回の「やること」になります。', btn: '集中タイムで始める', act: 'pomo' };
+  if (!min && S.mat.length && S.tdq !== day()) return { kicker: '次にやること', title: '今日の教材は決まっていますか？', sub: '', btn: '', act: 'mat' };
   if (!min && m) return { kicker: '次にやること', title: `${mLabel(m)}を${S.pm.w}分`, sub: '今日の教材です。集中タイムで始めましょう。', btn: '集中タイムを始める', act: 'pomo' };
   if (!min) return { kicker: '次にやること', title: 'まずは2分だけ', sub: '始めてしまえば、続けやすくなります。', btn: '2分だけやる', act: 'quick' };
   return { kicker: `今日は${min}分勉強しました`, title: 'もう1問だけ解く？', sub: '思い出す練習は、短くても効果があります。', btn: '1問だけ解く', act: 'one' };
@@ -2158,8 +2232,12 @@ function nextStep(): NextStep {
 const bkDue = (): boolean => S.logs.length > 0 && (!S.bk || gap(day(), S.bk) >= BACKUP_REMIND_DAYS);
 function vNext(): string {
   const x = nextStep();
-  return `<div class="card" style="border:2px solid var(--ac)"><div class="mut">${esc(x.kicker)}</div><div class="big" style="margin:4px 0">${esc(x.title)}</div>${x.sub ? `<div class="mut">${x.sub}</div>` : ''}<button class="squish" style="width:100%;border-radius:14px;padding:14px 8px;margin-top:10px" onclick="nextGo('${x.act}')">${x.btn}</button>${
-    x.act === 'focus' ? '' : `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><span class="mut">ほかには：</span><button class="x" onclick="qk2()">2分だけやる</button><button class="x" onclick="qk1()">1問だけ解く</button><button class="x" onclick="go('dice')">サイコロで決める</button></div>`
+  return `<div class="card" style="border:2px solid var(--ac)"><div class="mut">${esc(x.kicker)}</div><div class="big" style="margin:4px 0">${esc(x.title)}</div>${x.sub ? `<div class="mut">${x.sub}</div>` : ''}${
+    x.act === 'mat'
+      ? `<select id="tdqSel" aria-label="今日の教材" style="margin-top:8px"><option value="">（教材を選ぶ）</option>${S.mat.map((mm) => `<option value="${mm.id}" ${S.sel.m === mm.id ? 'selected' : ''}>${esc(mLabel(mm))}</option>`).join('')}</select><div class="row" style="margin-top:10px"><button class="squish" style="flex:1;border-radius:14px;padding:12px 8px" onclick="tdqYes()">決まっている</button><button class="alt" style="flex:1" onclick="tdqNo()">決まっていない（ルーレット）</button></div>`
+      : `<button class="squish" style="width:100%;border-radius:14px;padding:14px 8px;margin-top:10px" onclick="nextGo('${x.act}')">${x.btn}</button>`
+  }${
+    x.act === 'focus' ? '' : `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><span class="mut">ほかには：</span><button class="x" onclick="qk2()">2分だけ</button><button class="x" onclick="qk1()">1問だけ</button><button class="x" onclick="go('dice')">サイコロ</button>${x.kicker.startsWith('次はここから') ? '<button class="x" onclick="nxDone()">これは済んだ</button>' : ''}</div>`
   }${bkDue() ? `<div class="mut" style="margin-top:10px;border-top:1px solid var(--bd);padding-top:8px">${S.bk ? `最後のバックアップから${gap(day(), S.bk)}日たちました。` : 'まだバックアップを保存していません。'}<button class="x" onclick="doExport()">バックアップを保存</button></div>` : ''}</div>`;
 }
 function nextGo(a: string): void {
@@ -2168,6 +2246,86 @@ function nextGo(a: string): void {
   if (a === 'pomo') return go('pomo');
   if (a === 'one') return qk1();
   qk2();
+}
+
+function nxDone(): void {
+  delete S.nx;
+  save();
+  render();
+}
+
+/* ------------------------------------------ [app] coming back after a break */
+
+/** Days since the last study day (0 when studied today or never). */
+/** Days since the app was last opened (or, for older data, since the last study day). */
+const awayDays = (prevOpen?: string): number => {
+  const ref = prevOpen || S.last;
+  return ref ? gap(day(), ref) : 0;
+};
+const BACK_AFTER_DAYS = 3;
+const BACK_REVIEWS = 5;
+/** 「おかえりなさい」 once on the first open after 3+ days: no debt shown, reviews capped at 5 today. */
+function backCheck(prevOpen?: string): boolean {
+  const t = day(),
+    away = awayDays(prevOpen);
+  if (away < BACK_AFTER_DAYS || S.wb === t) return false;
+  S.wb = t;
+  S.rvd = { d: t, n: 0, lim: BACK_REVIEWS };
+  save();
+  const mins = Object.values(S.dm).reduce((a, b) => a + b, 0),
+    solved = Object.keys(S.q).length;
+  popBox(
+    `<div class="mut">${away}日ぶりですね</div><div class="big" style="margin:6px 0">おかえりなさい</div><p>これまでに <b>${fmtMin(mins)}</b> 勉強して、<b>${solved}問</b> を解いてきました。積み上げは消えていません。木もそのままです。</p>${
+      S.nx ? `<p class="mut">前回の続き：${esc(S.nx)}</p>` : ''
+    }<p class="mut">今日は軽く再開しましょう。復習は5問だけにしてあります（残りは明日から1日${S.rvMax && S.rvMax < 9999 ? S.rvMax : RV_MAX_DEFAULT}問までずつ出します）。</p><div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="squish" style="border-radius:12px" onclick="backGo('review')">5問だけ復習する</button><button class="alt" onclick="backGo('quick')">2分だけやる</button><button class="x" onclick="backGo('home')">ホームを見る</button></div>`,
+    true,
+  );
+  return true;
+}
+function backGo(a: string): void {
+  closePop();
+  if (a === 'review') return go('quiz');
+  if (a === 'quick') return startQuick(2);
+  render();
+}
+
+/* ------------------------------------------ [app] after the exam: look back, next goal */
+
+/** Once after the exam date: what was done, how it felt, and what comes next. */
+function examCheck(): boolean {
+  if (!S.exam || day() <= S.exam || S.exd === S.exam) return false;
+  const ds = Object.keys(S.dm).filter((d) => d <= S.exam && S.dm[d] > 0),
+    mins = ds.reduce((a, d) => a + S.dm[d], 0);
+  popBox(
+    `<div class="mut">${dl(S.exam)} の試験</div><div class="big" style="margin:6px 0">おつかれさまでした</div><p>試験の日までに <b>${ds.length}日</b>、<b>${fmtMin(mins)}</b> 勉強しました。</p><div class="mut">手ごたえはどうでしたか？</div><div class="row" style="margin-top:6px;flex-wrap:wrap"><button class="alt" onclick="exFeel('よかった')">よかった</button><button class="alt" onclick="exFeel('ふつう')">ふつう</button><button class="alt" onclick="exFeel('むずかしかった')">むずかしかった</button></div><div style="margin-top:10px"><button class="x" onclick="closePop()">あとで</button></div>`,
+    true,
+  );
+  return true;
+}
+function exFeel(f: string): void {
+  if (!S.exam) return closePop();
+  const ex = S.exam;
+  S.exh = [...(S.exh || []).filter((x) => x.d !== ex), { d: ex, f: f.slice(0, 10) }].slice(-20);
+  save();
+  popBox(
+    `<div class="big" style="margin:6px 0">次はどうしますか？</div><p class="mut">${f === 'むずかしかった' ? '挑戦したこと自体が前進です。' : 'ここまでの積み上げは、次の勉強にもつながります。'}</p><label class="mut">次の試験日<input type="date" id="exNx"></label><div class="row" style="margin-top:12px;flex-wrap:wrap"><button onclick="exNext('date')">この日を目標にする</button><button class="alt" onclick="exNext('light')">しばらく週1日のペースにする</button><button class="x" onclick="exNext('keep')">今のペースを続ける</button></div>`,
+    true,
+  );
+}
+function exNext(mode: string): void {
+  const old = S.exam,
+    nx = inputVal('exNx');
+  if (mode === 'date' && (!nx || nx <= day())) return toast('これからの日付を選んでください');
+  S.exd = old;
+  if (mode === 'date') {
+    S.exam = nx;
+    S.exd = '';
+  } else S.exam = ''; // no 「試験まで：終了」 left on home
+  if (mode === 'light') S.wd = 1;
+  save();
+  closePop();
+  render();
+  toast(mode === 'date' ? `次の目標：${dl(nx)}` : mode === 'light' ? '週1日のペースにしました。ホームの「目標と設定」でいつでも変えられます' : 'このまま続けましょう');
 }
 
 /* ---------------------------------------------- [app] first-run setup (3 steps) */
@@ -2574,7 +2732,7 @@ function selM(v: string): void {
 }
 // [app] A broken streak no longer shrinks the tree (no punishment): it just starts again.
 function drop(): void {
-  toast('おかえりなさい。木はそのままです。今日からまた始めましょう');
+  toast('連続記録は1からになりましたが、木も積み上げもそのままです');
 }
 function chkStreak(): void {
   if (!S.last) return;
@@ -3126,7 +3284,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     qReveal, cardShow, cardRate, sxSave, impRun, impFile, impDel,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
-    hOpen, obNext, obCat, obDone, nextGo,
+    hOpen, obNext, obCat, obDone, nextGo, nxDone, backGo, exFeel, exNext,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });
@@ -3155,7 +3313,7 @@ export function mountEngine(root: HTMLElement): void {
     FIRED = {};
   }
   D = { mode: 'time', real: false, roll: false, res: '', n: Math.min(6, Math.max(1, S.dn || 1)), vals: null, fresh: false };
-  tab = S.focus && S.focus.length ? 'quiz' : 'home';
+  tab = 'home'; // [app] home leads with the next step (it used to open the quiz when subjects were chosen)
   root.innerHTML =
     '<div id="sy" class="mut" style="text-align:right;padding-top:8px"></div><div id="main"></div><div id="toast"></div><nav><div id="nav"></div></nav>';
   exposeGlobals();

@@ -274,5 +274,21 @@ export interface AppState {
   snap?: string;
   /** [app] hide the choices until the user has recalled an answer (default on) */
   rcOff?: boolean;
+  /** [app] ask confidence before answering / ask for a one-line explanation after a mistake (opt-in) */
+  cfOn?: boolean;
+  sxOn?: boolean;
+  /** [app] reviews done today and an optional lower cap for today (after a break) */
+  rvd?: { d: string; n: number; lim?: number };
+  /** [app] daily review cap (default 20) */
+  rvMax?: number;
+  /** [app] 「次はここから」: the first step for next time */
+  nx?: string;
+  /** [app] day the 「おかえりなさい」 screen was shown */
+  wb?: string;
+  /** [app] last day the app was opened */
+  lo?: string;
+  /** [app] exam date already looked back on, and how past exams felt */
+  exd?: string;
+  exh?: { d: string; f: string }[];
   ts?: number;
 }
