@@ -298,8 +298,12 @@ describe('Study Dice Tree engine', () => {
     const pop = document.getElementById('pop') as HTMLElement;
     pop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(document.getElementById('pop')).not.toBeNull(); // unsaved recall text is kept
+    expect(_state().hx).toBeLessThan(_state().xp); // the XP waits while the record is open
+    expect(document.getElementById('hxGain')?.textContent ?? '').toBe('');
     g().refSkip();
     expect(document.getElementById('pop')).toBeNull();
+    expect(_state().hx).toBe(_state().xp); // closed → the gain plays on home
+    expect(document.getElementById('hxGain')?.textContent).toMatch(/^\+\d+分の経験値$/);
   });
 
   it('1問だけ lets the user stop after one answer', () => {

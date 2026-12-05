@@ -450,7 +450,7 @@ function render(): void {
   if (tab === 'pomo') pTick();
   if (tab === 'quiz') qSetup();
   // [app] after-render effects
-  if (tab === 'home' && S.hx < S.xp) void animateXp(S.hx, S.xp);
+  if (tab === 'home' && S.hx < S.xp && !xpHold) void animateXp(S.hx, S.xp);
   else if (S.hx > S.xp) {
     S.hx = S.xp; // XP went down (streak broken): no animation
     store();
@@ -1947,6 +1947,8 @@ function dropFocus(): void {
   void cancelAwayNotice();
 }
 let refFc = 0;
+/** [app] The session record (reflection) is open: the XP gain waits until it is closed, then plays on home. */
+let xpHold = false;
 /** Where to go after the reflection: the timer when a pomodoro break is next, else home. */
 let refPomo = false;
 const breakNext = (): boolean => refPomo && S.pm.mode === 'p' && S.pm.ph !== 'w' && !S.pm.run && !S.sess;
@@ -1966,6 +1968,7 @@ function afterReflection(): void {
 function showReflection(r: SessionResult | null, note = '', fromPomo = false): void {
   refPomo = fromPomo;
   refFc = 0; // [app] a rating from an earlier reflection must not leak into this log
+  xpHold = !!r && ((r.quick && r.sec < 300) || !S.rfOff); // a record pop will open
   tab = breakNext() ? 'pomo' : 'home'; // the session view (and body.focusing) must not stay behind the reflection
   render();
   if (r && r.quick && r.sec < 300) {
@@ -2009,11 +2012,13 @@ function refSave(more: number): void {
   }
   save();
   closePop();
+  xpHold = false;
   if (more) return startQuick(more);
   afterReflection();
 }
 function refSkip(): void {
   closePop();
+  xpHold = false;
   afterReflection();
 }
 
