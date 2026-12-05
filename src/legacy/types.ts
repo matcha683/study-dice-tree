@@ -291,6 +291,8 @@ export interface AppState {
   hd?: string;
   /** [app] after-study suggestion strength: '' (normal) | 'soft' | 'off' */
   nudge?: string;
+  /** [app] after a pomodoro record, go home to see the XP (the break still starts) */
+  pmHome?: boolean;
   /** [app] exam date already looked back on, and how past exams felt */
   exd?: string;
   exh?: { d: string; f: string }[];

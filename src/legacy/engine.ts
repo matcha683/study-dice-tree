@@ -1906,6 +1906,7 @@ const vFocusSettings = (): string =>
   `<details class="card"><summary><b>集中のサポート（SNSから戻す設定など）</b></summary>
 <label class="row" style="margin-top:8px"><input type="checkbox" ${S.rtOff ? '' : 'checked'} onchange="S.rtOff=!this.checked;save()">開始前に10秒の準備（やることを一言）</label>
 <label class="row"><input type="checkbox" ${S.rfOff ? '' : 'checked'} onchange="S.rfOff=!this.checked;save()">終わったら30秒ふり返る</label>
+<label class="row"><input type="checkbox" ${S.pmHome ? 'checked' : ''} onchange="S.pmHome=this.checked;save()">ポモドーロの記録を閉じたら、ホームで経験値を見る（休憩は自動で始まります）</label>
 <label class="row"><input type="checkbox" ${S.awOn ? 'checked' : ''} onchange="S.awOn=this.checked;save()">集中中にアプリを離れたら、1回だけ通知する</label>
 <label class="mut">集中モードをオンにするショートカット名（任意）<input value="${esc(S.fsc || '')}" placeholder="例：勉強集中モード" onchange="S.fsc=this.value.trim();save()"></label>
 <p class="mut">名前を入れると、開始前の準備で iPhone の集中モードもオンにできます。作り方は下のガイドにあります。</p>
@@ -1956,10 +1957,21 @@ function afterReflection(): void {
   const brk = breakNext();
   refPomo = false;
   if (brk) {
+    const rest = S.pm.ph === 'l' ? '長い休憩です。目を閉じたり、少し歩いたりしましょう' : '休憩です。スマホから目を離して、目を休めましょう';
+    if (S.pmHome) {
+      // setting: show the XP on home; the break still starts (its timer is on the 集中 tab)
+      tab = 'home';
+      xpHold = true; // pTog renders once; the gain plays on the render below only
+      pTog();
+      xpHold = false;
+      render();
+      toast(rest + '（残り時間は「集中」タブ）');
+      return;
+    }
     tab = 'pomo';
     render();
     pTog(); // the break starts by itself; the next focus phase still starts with the user's tap
-    toast(S.pm.ph === 'l' ? '長い休憩です。目を閉じたり、少し歩いたりしましょう' : '休憩です。スマホから目を離して、目を休めましょう');
+    toast(rest);
     return;
   }
   tab = 'home';

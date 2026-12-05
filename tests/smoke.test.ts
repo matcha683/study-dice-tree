@@ -694,6 +694,32 @@ describe('Study Dice Tree engine', () => {
     st.exam = keep;
   });
 
+  it('setting: after a pomodoro record, home shows the XP while the break starts', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { rtOff: st.rtOff, rfOff: st.rfOff, pmHome: st.pmHome, mode: st.pm.mode };
+    st.rtOff = true;
+    st.rfOff = false;
+    st.pmHome = true;
+    g().go('pomo');
+    g().pRes();
+    st.pm.mode = 'p';
+    st.pm.ph = 'w';
+    g().pTog();
+    expect(st.pm.run).toBe(true);
+    st.pm.st = Date.now() - 120_000;
+    g().pNext(false);
+    expect(st.hx).toBeLessThan(st.xp); // waits while the record is open
+    g().refSkip();
+    expect(main().querySelector('h1')?.textContent).toBe('ホーム');
+    expect(st.pm).toMatchObject({ run: true, ph: 'b' });
+    expect(st.hx).toBe(st.xp);
+    expect(document.getElementById('hxGain')?.textContent).toMatch(/^\+\d+分の経験値$/);
+    g().pRes();
+    Object.assign(st, { rtOff: keep.rtOff, rfOff: keep.rfOff, pmHome: keep.pmHome });
+    st.pm.mode = keep.mode;
+  });
+
   it('weekly summary story and the pull-back guide are sent to React', () => {
     const got: string[] = [];
     window.addEventListener('sdt:story', (e) => got.push(String((e as CustomEvent).detail.slides.length)));
