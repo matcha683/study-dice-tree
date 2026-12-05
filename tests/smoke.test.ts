@@ -783,6 +783,55 @@ describe('Study Dice Tree engine', () => {
     Object.assign(st, keep);
   });
 
+  it('年度の木: home links to it, the log tab shows the year, months open their days', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { dm: st.dm, agg: st.agg };
+    const fy = Number(appDay().slice(0, 4)) - (Number(appDay().slice(5, 7)) < 4 ? 1 : 0);
+    st.dm = { ...st.dm, [`${fy}-04-02`]: 40, [`${fy}-04-03`]: 95 };
+    st.agg = { ...st.agg, [`${fy}-04-02`]: { 英語: 40 }, [`${fy}-04-03`]: { 英語: 95 } };
+    g().go('home');
+    expect(main().textContent).toContain(`${fy}年度の木：勉強した日`);
+    g().yrOpen();
+    expect(main().querySelector('h1')?.textContent).toBe('記録');
+    const card = document.getElementById('yrCard') as HTMLElement;
+    expect(card.querySelector('svg.yeartree')).not.toBeNull();
+    expect(card.textContent).toContain('多かった分野 英語');
+    st.agg = { ...st.agg, [`${fy}-04-03`]: { '<img src=x onerror=alert(1)>': 999 } };
+    g().yrSel(fy);
+    expect(document.querySelector('#yrCard img')).toBeNull(); // subject names are escaped
+    g().yrMon(0); // 4月
+    expect((document.getElementById('yrCard') as HTMLElement).textContent).toMatch(/4\/2.*40分/);
+    g().yrMon(0);
+    Object.assign(st, keep);
+  });
+
+  it('a new school year shows last year\'s tree once, as the one pop of the launch', () => {
+    closeAnyPop();
+    const st = _state();
+    const fy = Number(appDay().slice(0, 4)) - (Number(appDay().slice(5, 7)) < 4 ? 1 : 0);
+    const keep = { yr: st.yr, dm: st.dm, lo: st.lo, wk: st.wk, exam: st.exam };
+    st.lo = appDay(); // not a comeback
+    st.exam = '';
+    st.dm = { ...st.dm, [`${fy - 1}-05-10`]: 60 };
+    st.yr = fy - 1;
+    document.dispatchEvent(new Event('visibilitychange'));
+    const pop = document.getElementById('pop') as HTMLElement;
+    expect(pop.textContent).toContain(`${fy - 1}年度の木`);
+    expect(pop.querySelector('svg.yeartree')).not.toBeNull();
+    expect(st.yr).toBe(fy);
+    g().closePop();
+    document.dispatchEvent(new Event('visibilitychange')); // only once
+    expect(document.getElementById('pop')?.textContent ?? '').not.toContain('年度の木');
+    closeAnyPop();
+    // first run of the feature: nothing to look back on
+    st.yr = undefined;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(st.yr).toBe(fy);
+    closeAnyPop();
+    Object.assign(st, keep);
+  });
+
   it('weekly summary story and the pull-back guide are sent to React', () => {
     const got: string[] = [];
     window.addEventListener('sdt:story', (e) => got.push(String((e as CustomEvent).detail.slides.length)));

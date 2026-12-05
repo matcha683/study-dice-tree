@@ -30,8 +30,12 @@ src/features/xpFx.ts           経験値バーに吸い込まれる光の粒（�
 src/features/focus.ts          集中セッションの純粋ロジック（離脱の数え方・無傷ボーナス・週のまとめ）
 src/features/ambient.ts        環境音（WebAudioで合成。アプリ表示中のみ）
 src/features/shareCard.ts      勉強記録カード（1080x1920のcanvas画像）
-src/features/treeArt.ts        木の絵（SVG、純粋関数）。Lv.1〜8で形が変わり、以降は毎レベル小物・5レベルごとに葉・10レベルごとに景色。
+src/features/treeArt.ts        成長の木（SVG、純粋関数）。切り絵風の平塗り：樹冠は1つの形（blobPath）を3段の明暗で、輪郭線なし。
+                               Lv.1〜8で形が変わり、以降は10レベルごとに「しるし」を1つだけ入れ替え（MARKS）、Lv.50・100で明部が温かくなる。
+                               主役は木1本、小物は同時に2つまで（実のまとまり＋しるし）。季節・時間帯・ダークは色の入れ替えで表す（物を増やさない）。
                                空は実際の時刻（朝焼け4–6時／昼／夕焼け17–19時／夜）、季節は月。色はhexで書く（記録カード画像でも同じに出すため var() は使わない）
+src/features/yearTree.ts       年度の木（4月始まり、純粋関数）。S.dm から描くので過去の年度も再現できる。枝12本＝月、勉強した日ごとに葉1枚、
+                               離脱なしの集中の日に花、週の目標達成の週に実。勉強しなかった日は何も描かない（枯れない）
 tree-preview.html + src/dev/treePreview.ts  開発用の木のプレビュー（npm run dev → /tree-preview.html。アプリのビルドには入らない）
 src/native/appEvents.ts        studydicetree:// のURL・通知タップの受け取り、離脱時の通知（ID 1021）
 src/components/StoryOverlay.tsx   週のまとめ（ストーリー形式。STORY_EVENT）
@@ -128,6 +132,10 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
 - **復習は全問題**: 初回正解は3日後（確実なら7日後）。最長240日で止まり、卒業しない。古い記録は `scheduleLegacy()` で日付を分散して付与。
 - **取り込み**: 問題タブ「問題をまとめて取り込む」。取り込んだ問題は `S.custom`（id は `i` + ハッシュで重複しない）。
   Anki の .apkg は読まない（Ankiで「ノートをプレーンテキストで」書き出した .txt を使う）。1回3000問まで。
+- **年度の木**: 「記録」タブの最上部（年度の切り替え・月ごとの日の一覧・画像にする）。ホームの木の下に1行のリンク。
+  新しい年度の最初の起動で前年度の木を1回だけ見せる（`yearCheck`、`S.yr`。launchPop の おかえりなさい の次）。
+  花・実は一度ついたら `S.yfl` `S.yfr` に残す（ログの上限や週の目標の変更で消さない）。葉は月ごとに勉強した順に詰める（休んだ日を隙間にしない）。
+  成長の木（レベル）はリセットしない。年度の判定は必ず `fiscalYear(day())`（朝4時区切りの日付キー）で行う。
 - **木の背景**: 設定 `S.sky`（''=時刻に合わせた空／'off'=なし）。記録カードはカードの種類で空を固定（白=昼、ダーク=夜、手帳=夕焼け）。
 - **タブ**: 「計画」は claude.ai 上か計画があるときだけ表示（アプリではカレンダー連携を「目標」タブに出す）。
 - **ToDo**: 「今日の目標」は今日の分だけ。前の日の未完了は「持ち越し」（`todoMove` で今日へ）。今日のToDoは「次にやること」に出て、
@@ -136,7 +144,7 @@ resources/icon-source.jpg      アプリアイコンの元画像。iOSアイコ�
 - **連続記録が途切れても木は下げない**（`drop()` はメッセージだけ）。
 - **数字は事実だけ**: 「合格予測率」は廃止し、直近20問の正答率（`S.ra`）と解いた問題数を出す。
 - **控えめに**: 準備のチェックリストは初回だけ（`S.rtSeen`）。離脱時の通知は設定でオンにした人だけ（`S.awOn`）。
-- **新しい保存項目（集中機能）**: `fr` `box` `lf` `wk` `wd` `rtOff` `rfOff` `fsc` `amb` `ob` `awOn` `rtSeen` `ra` `bk` `snap` `rcOff` `cfOn` `sxOn` `rvd` `rvMax` `nx` `wb` `lo` `exd` `exh` `hd` `nudge` `pmHome` `sky` `tdo`、問題記録の `x`、ログの `in` `fc` `lv` `rc` `h`。すべて省略可能。
+- **新しい保存項目（集中機能）**: `fr` `box` `lf` `wk` `wd` `rtOff` `rfOff` `fsc` `amb` `ob` `awOn` `rtSeen` `ra` `bk` `snap` `rcOff` `cfOn` `sxOn` `rvd` `rvMax` `nx` `wb` `lo` `exd` `exh` `hd` `nudge` `pmHome` `sky` `tdo` `yr` `yfl` `yfr`、問題記録の `x`、ログの `in` `fc` `lv` `rc` `h`。すべて省略可能。
 - **新しい保存項目**: `hx` `tdq` `rvOn` `rvTm`、問題記録の `n` `due`。どれも省略可能で、古いデータもそのまま読める。
 
 ### ネイティブ機能（続き）

@@ -297,6 +297,12 @@ export interface AppState {
   sky?: string;
   /** [app] `${day}|${todoId}`: the todo started from home today (the card moves on) */
   tdo?: string;
+  /** [app] school year (April start) whose start was already greeted with last year's tree */
+  yr?: number;
+  /** [app] 年度の木: days that earned a blossom (kept even after the logs roll over) */
+  yfl?: string[];
+  /** [app] 年度の木: Monday keys of weeks that earned fruit (kept even if the weekly goal changes) */
+  yfr?: string[];
   /** [app] exam date already looked back on, and how past exams felt */
   exd?: string;
   exh?: { d: string; f: string }[];

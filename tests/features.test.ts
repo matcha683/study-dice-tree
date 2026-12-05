@@ -9,7 +9,8 @@ import { DAY_START_HOUR, appDay, appDayTime } from '../src/features/day';
 import { EXTRA } from '../src/legacy/extraQuestions';
 import { BASE } from '../src/legacy/data';
 import { BACKUP_APP, makeBackup, parseBackup } from '../src/native/backup';
-import { ORNAMENT_MAX, seasonAt, skyAt, treeSvg } from '../src/features/treeArt';
+import { MARKS, blobPath, seasonAt, skyAt, treeSvg } from '../src/features/treeArt';
+import { fiscalYear, monthLabel, monthSlot, yearMondays, yearStats, yearSubjects, yearTreeSvg, yearsWithData } from '../src/features/yearTree';
 
 describe('app day (4:00 – 27:59)', () => {
   it('starts at 4:00', () => {
@@ -328,39 +329,83 @@ describe('bulk import (CSV / Anki text)', () => {
 });
 
 describe('tree art', () => {
-  const count = (svg: string): number => (svg.match(/<(circle|ellipse|path|rect|g)\b/g) || []).length;
+  const count = (svg: string): number => (svg.match(/<(circle|ellipse|path|rect)\b/g) || []).length;
+  const strip = (s: string): string => s.replace(/tr\d+/g, 'ID');
 
   it('picks the sky from the clock and the season from the month', () => {
     expect([skyAt(5), skyAt(12), skyAt(18), skyAt(23), skyAt(2)]).toEqual(['dawn', 'day', 'dusk', 'night', 'night']);
     expect([seasonAt(3), seasonAt(6), seasonAt(9), seasonAt(0)]).toEqual(['spring', 'summer', 'autumn', 'winter']);
   });
 
-  it('grows in shape up to Lv.8, then keeps adding things every level', () => {
-    const sizes = [0, 1, 2, 3, 4, 5, 6, 7].map((l) => count(treeSvg(l, { sky: 'day' })));
-    for (let i = 1; i < sizes.length; i++) expect(sizes[i]).toBeGreaterThan(sizes[i - 1]);
-    expect(count(treeSvg(8, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(7, { sky: 'day' })));
-    expect(count(treeSvg(19, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(18, { sky: 'day' }))); // one more ornament
-    expect(count(treeSvg(22, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(21, { sky: 'day' }))); // one more leaf clump
-    expect(count(treeSvg(27, { sky: 'day' }))).toBeGreaterThan(count(treeSvg(26, { sky: 'day' }))); // a new milestone
+  it('changes shape up to Lv.8, then shows one mark per 10 levels instead of piling things up', () => {
+    const shapes = [0, 1, 2, 3, 4, 5, 6, 7].map((l) => strip(treeSvg(l, { sky: 'day' }).replace(/aria-label="[^"]*"/, '')));
+    expect(new Set(shapes).size).toBe(8);
+    const sizes = [17, 27, 37, 47, 57, 67, 77, 87, 97].map((l) => count(treeSvg(l, { sky: 'day' })) - count(treeSvg(7, { sky: 'day' })));
+    for (const extra of sizes) expect(extra).toBeLessThanOrEqual(12); // one small mark at most
+    expect(strip(treeSvg(12, { sky: 'day' })).replace(/Lv\.\d+/, '')).toBe(strip(treeSvg(8, { sky: 'day' })).replace(/Lv\.\d+/, ''));
+    expect(MARKS.length).toBe(10);
   });
 
-  it('is deterministic apart from the unique ids, and stays small enough to draw', () => {
-    const strip = (s: string): string => s.replace(/tr\d+/g, 'ID');
+  it('stays calm: few shapes, at most five blossoms or fruit', () => {
+    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter' }))).toBeLessThan(60);
+    expect((treeSvg(7, { fruit: true }).match(/class="fruit"/g) || []).length).toBe(5);
+    expect(treeSvg(7, { fruit: true })).not.toContain('#f4b6c8'); // blossoms turn into fruit, not both
+  });
+
+  it('is deterministic apart from the unique ids', () => {
     expect(strip(treeSvg(30, { sky: 'night', fruit: true }))).toBe(strip(treeSvg(30, { sky: 'night', fruit: true })));
     expect(treeSvg(5)).not.toBe(treeSvg(5)); // ids differ, so two trees on one screen never share a gradient
-    expect(count(treeSvg(99, { sky: 'day', fruit: true, season: 'winter' }))).toBeLessThan(400);
-    expect(ORNAMENT_MAX).toBeLessThanOrEqual(30);
   });
 
-  it('has no CSS variables (the share card draws it as an image) and draws each sky', () => {
+  it('draws a smooth closed crown shape', () => {
+    const d = blobPath(100, 80, 40, 30, 6);
+    expect(d.startsWith('M')).toBe(true);
+    expect(d.endsWith('Z')).toBe(true);
+    expect((d.match(/C/g) || []).length).toBe(24);
+  });
+
+  it('has no CSS variables (the share card draws it as an image) and every sky is valid SVG', () => {
     for (const sky of ['day', 'dawn', 'dusk', 'night', 'none'] as const) {
       const svg = treeSvg(7, { sky, fruit: true, dark: true });
       expect(svg).not.toContain('var(');
-      expect(svg.startsWith('<svg')).toBe(true);
-      expect(svg.endsWith('</svg>')).toBe(true);
       expect(new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('parsererror')).toBeNull();
     }
-    expect(treeSvg(7, { sky: 'night' })).toContain('#f6efc8'); // the moon
-    expect(treeSvg(7, { fruit: true })).toContain('class="fruit"');
+    expect(treeSvg(7, { sky: 'night' })).toContain('#f1ead0'); // the moon
+  });
+});
+
+describe('year tree (April start)', () => {
+  it('counts the school year from April, using app days', () => {
+    expect([fiscalYear('2026-04-01'), fiscalYear('2027-03-31'), fiscalYear('2026-03-31')]).toEqual([2026, 2026, 2025]);
+    expect([monthSlot('2026-04-10'), monthSlot('2027-03-01')]).toEqual([0, 11]);
+    expect([monthLabel(0), monthLabel(8), monthLabel(11)]).toEqual(['4月', '12月', '3月']);
+  });
+
+  it('sums the year and finds the busiest month and subject', () => {
+    const dm = { '2026-04-02': 30, '2026-04-03': 60, '2026-06-01': 20, '2027-03-31': 10, '2027-04-01': 99, '2026-03-31': 50 };
+    const st = yearStats(dm, 2026);
+    expect([st.days, st.total, st.best]).toEqual([4, 120, 0]);
+    expect(yearsWithData(dm, 2026)).toEqual([2027, 2026, 2025]);
+    expect(yearSubjects({ '2026-05-01': { 英語: 30, 数学: 10 }, '2026-06-01': { 数学: 40 }, '2025-06-01': { 国語: 99 } }, 2026)).toEqual([['数学', 50], ['英語', 30]]);
+  });
+
+  it('lists the Mondays of the year up to today', () => {
+    const ws = yearMondays(2026);
+    expect(ws[0]).toBe('2026-04-06');
+    expect(ws.every((w) => fiscalYear(w) === 2026)).toBe(true);
+    expect(yearMondays(2026, '2026-04-20')).toEqual(['2026-04-06', '2026-04-13', '2026-04-20']);
+  });
+
+  it('draws one leaf per study day, blossoms and fruit, as valid SVG without CSS variables', () => {
+    const dm: Record<string, number> = {};
+    for (let d = 1; d <= 28; d++) dm[`2026-05-${String(d).padStart(2, '0')}`] = d * 5;
+    const svg = yearTreeSvg(dm, 2026, { flowers: ['2026-05-03'], fruitWeeks: ['2026-05-04'], today: '2026-05-28' });
+    expect(svg).not.toContain('var(');
+    expect((svg.match(/M[\d.]+ [\d.]+Q/g) || []).length).toBe(28); // leaves
+    expect(svg).toContain('#f4b6c8'); // blossom
+    expect(svg).toContain('#e2574c'); // fruit
+    expect(new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('parsererror')).toBeNull();
+    // an empty year is still a tree (bare branches), nothing withers
+    expect(yearTreeSvg({}, 2026, { today: '2026-05-28' })).toContain('stroke-opacity="0.15"');
   });
 });

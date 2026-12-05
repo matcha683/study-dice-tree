@@ -44,6 +44,7 @@ import { absorb, particleCount } from '../features/xpFx';
 import { LEVEL_UP_EVENT, type LevelUpDetail } from '../components/LevelUpOverlay';
 import { addToReminders, openExternalUrl, openReminderGuide } from '../native/reminders';
 import { seasonAt, skyAt, treeSvg, type Sky, type TreeOptions } from '../features/treeArt';
+import { fiscalYear, monthLabel, monthSlot, yearMondays, yearStats, yearSubjects, yearTreeSvg, yearsWithData } from '../features/yearTree';
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -394,6 +395,115 @@ function tree(L: number, fruit = false): string {
 }
 /** The share card keeps one sky per card style, whatever the time. */
 const CARD_SKY: Record<CardStyle, Sky> = { white: 'day', dark: 'night', note: 'dusk' };
+/** [app] 「年度の木」 (April–March) drawn from the daily minutes */
+/**
+ * Blossoms and fruit are kept once earned (S.yfl / S.yfr): the logs are capped at 200 and the weekly goal can
+ * change later, so recomputing them would make old rewards disappear.
+ */
+function yrKeep(): { flowers: string[]; fruit: string[] } {
+  const fl = new Set(S.yfl || []),
+    fr = new Set(S.yfr || []),
+    n = fl.size + fr.size;
+  for (const x of S.logs) if (x.lv === 0 && x.sec >= 600) fl.add(x.d);
+  const done = wkKey(); // only finished or current weeks that already reached the goal
+  for (const w of yearMondays(fiscalYear(day()), done)) if (studyDaysInWeek(S.dm, w) >= (S.wd || 5)) fr.add(w);
+  if (fl.size + fr.size !== n) {
+    S.yfl = [...fl].sort();
+    S.yfr = [...fr].sort();
+    store();
+  }
+  return { flowers: [...fl], fruit: [...fr] };
+}
+const yrSvg = (fy: number, dark = prefersDark()): string => {
+  const k = yrKeep();
+  return yearTreeSvg(S.dm, fy, { flowers: k.flowers, fruitWeeks: k.fruit, today: day(), dark });
+};
+let yrSelFy: number | null = null;
+let yrMonIdx: number | null = null;
+function yrOpen(): void {
+  yrSelFy = fiscalYear(day());
+  yrMonIdx = null;
+  tab = 'log';
+  render();
+  document.getElementById('yrCard')?.scrollIntoView?.({ block: 'start' });
+}
+function yrSel(fy: number): void {
+  yrSelFy = fy;
+  yrMonIdx = null;
+  render();
+}
+function yrMon(m: number): void {
+  yrMonIdx = yrMonIdx === m ? null : m;
+  render();
+}
+/** Facts only: days, total, the busiest month and subject. Plain text: esc() it before putting it in HTML. */
+function yrFacts(fy: number): string[] {
+  const st = yearStats(S.dm, fy),
+    top = yearSubjects(S.agg, fy)[0];
+  const k = yrKeep(),
+    fl = k.flowers.filter((d) => fiscalYear(d) === fy && S.dm[d] > 0).length,
+    fr = k.fruit.filter((w) => fiscalYear(w) === fy).length;
+  return [`勉強した日 ${st.days}日`, `合計 ${fmtMin(st.total)}`, fl ? `花 ${fl}` : '', fr ? `実 ${fr}` : '', st.best !== null ? `いちばん勉強した月 ${monthLabel(st.best)}` : '', top ? `多かった分野 ${top[0]}` : ''].filter(Boolean);
+}
+function vYear(): string {
+  const cur = fiscalYear(day()),
+    fy = yrSelFy ?? cur,
+    ys = yearsWithData(S.dm, cur),
+    st = yearStats(S.dm, fy),
+    mi = yrMonIdx;
+  const dayRows =
+    mi === null
+      ? ''
+      : Object.keys(S.dm)
+          .filter((k) => S.dm[k] > 0 && fiscalYear(k) === fy && monthSlot(k) === mi)
+          .sort()
+          .map((k) => {
+            const top = Object.entries(S.agg[k] || {}).sort((a, b) => b[1] - a[1])[0];
+            return `<div class="row sp" style="padding:4px 0;border-top:1px solid var(--bd)"><span>${dl(k)}</span><span class="mut">${fmtMin(S.dm[k])}${top ? '　' + esc(top[0]) : ''}</span></div>`;
+          })
+          .join('') || '<p class="mut">この月の記録はありません。</p>';
+  return `<div class="card" id="yrCard"><h2>年度の木</h2><p class="mut">4月から3月までで1本。勉強した日に葉、離れずに集中できた日に花、週の目標を達成した週に実がつきます。</p>${
+    ys.length > 1 ? `<div class="seg">${ys.map((y) => `<button class="${y === fy ? 'on' : ''}" onclick="yrSel(${y})">${y}年度</button>`).join('')}</div>` : ''
+  }<div class="yrwrap">${yrSvg(fy)}</div><div class="mut" style="text-align:center">${yrFacts(fy).map(esc).join('・') || 'まだ葉はありません。最初の1枚は、今日の勉強から。'}</div><div class="chips" style="margin-top:8px">${st.months
+    .slice(0, fy === cur ? monthSlot(day()) + 1 : 12)
+    .map((m, i) => `<button class="tg ${mi === i ? 'on' : ''}" onclick="yrMon(${i})">${monthLabel(i)} ${m ? fmtMin(m) : '―'}</button>`)
+    .join('')}</div>${dayRows}<div style="margin-top:8px"><button class="alt" onclick="yrCardMake(${fy})">この木を画像にする</button></div></div>`;
+}
+/** A new school year: show last year's tree once (one pop per launch, facts only). */
+function yearCheck(): boolean {
+  const cur = fiscalYear(day());
+  if (S.yr === undefined || S.yr > cur) {
+    S.yr = cur; // first run of this feature: nothing to look back on yet
+    store();
+    return false;
+  }
+  if (S.yr === cur) return false;
+  const gap = cur - S.yr;
+  S.yr = cur;
+  store();
+  if (gap !== 1) return false; // a clock set far ahead or a long break: no look back at the wrong year
+  const prev = cur - 1;
+  if (!yearStats(S.dm, prev).days) return false;
+  popBox(`<div class="mut">新しい年度になりました</div><div class="big" style="margin:4px 0">${prev}年度の木</div><div class="yrwrap">${yrSvg(prev)}</div><p class="mut" style="text-align:center">${yrFacts(prev).map(esc).join('<br>')}</p><p class="mut">今年度の木は、今日から新しく育ちます。成長の木（レベル）はそのままです。</p><div class="row"><button onclick="yrCardMake(${prev})">画像にする</button><button class="alt" onclick="closePop()">閉じる</button></div>`);
+  return true;
+}
+async function yrCardMake(fy: number): Promise<void> {
+  const st = yearStats(S.dm, fy),
+    top = yearSubjects(S.agg, fy)[0];
+  const d: CardData = {
+    title: `${fy}年度の木`,
+    big: fmtMin(st.total),
+    lines: [`${st.days}日 勉強しました`, st.best !== null ? `いちばん勉強した月 ${monthLabel(st.best)}` : '', top ? top[0] : ''].filter(Boolean),
+    treeSvg: yrSvg(fy, cardSt === 'dark'),
+    date: `${fy}/4〜${fy + 1}/3`,
+  };
+  try {
+    const r = await sharePng(await renderCard(d, cardSt), `StudyDiceTree-${fy}nendo.png`);
+    if (r === 'downloaded') toast('画像を保存しました');
+  } catch (e) {
+    toast((e as Error)?.message || '画像を作れませんでした');
+  }
+}
 const cardTree = (l: number): string => treeSvg(l, { sky: S.sky === 'off' ? 'none' : CARD_SKY[cardSt], season: seasonAt(new Date().getMonth()), dark: cardSt === 'dark' });
 
 /* ------------------------------------------------------------- navigation */
@@ -513,7 +623,7 @@ function vHome(): string {
     ];
   return `<h1>ホーム</h1>${vNext()}<div class="card" style="position:relative"><div class="mut">今週の目標（月曜から）</div><div class="row sp"><b style="font-size:20px">${wdN} / ${S.wd}日</b><span class="mut">${
     wdOk ? '達成！木に実がなりました' : need > left ? `今週は${wdN}日。できる日だけで大丈夫です` : `あと${need}日`
-  }</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, (wdN / (S.wd || 5)) * 100)}%"></i></div><div id="hxTree">${tree(l, wdOk)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div>${S.lf ? `<div class="mut" style="text-align:center">集めた葉 ${S.lf}枚（アプリを離れずに集中できた回数）</div>` : ''}<div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div></div>
+  }</span></div><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, (wdN / (S.wd || 5)) * 100)}%"></i></div><div id="hxTree">${tree(l, wdOk)}</div><div class="big" id="hxLv" style="text-align:center">${lvText(l)}</div><div class="mut" id="hxSum" style="text-align:center">${xpText(X)}</div>${S.lf ? `<div class="mut" style="text-align:center">集めた葉 ${S.lf}枚（アプリを離れずに集中できた回数）</div>` : ''}<div class="bar xpbar" id="hxTrack" style="margin-top:12px"><i id="hxBar" style="width:${xpPct(X)}%"></i><b id="hxHi"></b></div><div class="xp-gain" id="hxGain"></div><div style="text-align:center"><button class="x" onclick="yrOpen()">${fiscalYear(day())}年度の木：勉強した日 ${yearStats(S.dm, fiscalYear(day())).days}日 ›</button></div></div>
 <div class="card">${msLine()}<div class="stats" style="grid-template-columns:repeat(${stats.length},1fr)">${stats.map(([k, v]) => `<div><span class="mut">${k}</span><b>${v}</b></div>`).join('')}</div></div>
 <div class="card">${hSec('set', '目標と設定', `<p class="mut">連続学習 ${S.streak}日・フリーズ ${S.fz}個。120分勉強するごとに1つ獲得し、1日休んでも連続記録を保てます。1日の区切りは朝4時です（深夜0〜4時の勉強は前の日に記録されます）。</p><label class="mut">週の目標（勉強する日数）<select onchange="wdSet(this.value)">${[1, 2, 3, 4, 5, 6, 7].map((k) => `<option value="${k}" ${S.wd === k ? 'selected' : ''}>週${k}日</option>`).join('')}</select></label><label class="mut" style="display:block;margin-top:8px">勉強したあとの「もう1問」の勧め<select onchange="S.nudge=this.value;save();render()">${[
     ['', 'ふつう'],
@@ -1177,7 +1287,7 @@ function vLog(): string {
     rb = (n: string, r: number | null): string =>
       `<div style="padding:6px 0"><div class="row sp"><span>${n}</span><b>${r === null ? '未設定' : r + '%'}</b></div><div class="bar"><i style="width:${r || 0}%"></i></div></div>`;
   const ML: Record<string, string> = { pomo: 'ポモドーロ', custom: '時間指定', time: 'サイコロ(時間)', page: 'サイコロ(ページ)', quiz: 'サイコロ(問題)' };
-  return `<h1>記録</h1><div class="card"><div class="stats" style="grid-template-columns:repeat(3,1fr)"><div><span class="mut">今日</span><b>${fm(sum(S.agg[t]))}</b></div><div><span class="mut">今月</span><b>${fm(tmo)}</b></div><div><span class="mut">累計</span><b>${fm(tt)}</b></div></div><p class="mut">実際に勉強した時間の合計です（ミッション報酬は含みません）。</p></div>
+  return `<h1>記録</h1>${vYear()}<div class="card"><div class="stats" style="grid-template-columns:repeat(3,1fr)"><div><span class="mut">今日</span><b>${fm(sum(S.agg[t]))}</b></div><div><span class="mut">今月</span><b>${fm(tmo)}</b></div><div><span class="mut">累計</span><b>${fm(tt)}</b></div></div><p class="mut">実際に勉強した時間の合計です（ミッション報酬は含みません）。</p></div>
 <div class="card"><h2>直近7日の学習時間</h2>${sv}<div class="chips">${leg(keys)}</div><table class="tb" style="margin-top:12px"><thead><tr><th>日付</th><th>学習時間</th></tr></thead><tbody>${ds.map((d) => `<tr><td>${d[2]}（${d[1]}）</td><td>${Math.round(sum(S.agg[d[0]]))}分</td></tr>`).join('')}</tbody></table></div>
 <div class="card"><h2>今月の教材・科目の比率</h2>${mt ? `<div class="row"><svg viewBox="0 0 160 160" width="150" role="img" aria-label="今月の教材・科目の比率">${pie}</svg><div>${me.map(([k, v]) => `<div class="chip"><i style="display:inline-block;width:10px;height:10px;background:${colOf(k)};margin-right:6px"></i>${esc(k)}　${Math.round((v / mt) * 100)}%</div>`).join('')}</div></div>` : '<p class="mut">今月の記録がありません。</p>'}</div>
 <div class="card"><h2>目標の達成率</h2>${rb('最終目標（マイルストーン）', r1)}${rb('今日の目標', r2)}${rb('今週の目標（勉強時間）', gr('w'))}${rb('今月の目標（勉強時間）', gr('m'))}</div>
@@ -1619,7 +1729,12 @@ async function animateXp(from: number, to: number): Promise<void> {
 function levelUp(l: number): Promise<void> {
   const t = document.getElementById('hxTree'),
     lvEl = document.getElementById('hxLv');
-  if (t) t.innerHTML = tree(l);
+  if (t) {
+    t.innerHTML = tree(l);
+    t.classList.remove('grow');
+    void t.offsetWidth; // restart the animation
+    t.classList.add('grow');
+  }
   if (lvEl) lvEl.textContent = lvText(l);
   beep(523, 0.14, 4, 0.12);
   vib([60, 60, 60, 60, 220]);
@@ -2153,6 +2268,7 @@ function launchPop(): void {
   if (focusing() || document.getElementById('pop')) return;
   if (!S.ob) return openOnboard();
   if (backCheck(prevOpen)) return;
+  if (yearCheck()) return;
   if (examCheck()) return;
   wrapCheck();
   // today's material is asked inside the 「次にやること」 card (no extra pop)
@@ -3391,7 +3507,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     qReveal, cardShow, cardRate, sxSave, impRun, impFile, impDel,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
-    hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, nxDone, backGo, exFeel, exNext,
+    hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, yrOpen, yrSel, yrMon, yrCardMake, nxDone, backGo, exFeel, exNext,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });
