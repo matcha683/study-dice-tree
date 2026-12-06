@@ -110,4 +110,41 @@ nav button { flex: 1 1 0; min-width: 0; padding: 13px 2px; font-size: 12px; whit
 @keyframes tree-sway { 0%, 100% { transform: rotate(-1.5deg); } 50% { transform: rotate(1.5deg); } }
 .tree .tw { animation: tree-tw 3.2s ease-in-out infinite; }
 .tree .tw:nth-of-type(2n) { animation-delay: 1.4s; }
+/* Marks and the night sky move only on the home tree; elsewhere (cards, pops) they are still pictures.
+   Mostly still, now and then a small motion. The animated group never has its own transform attribute. */
+#hxTree .mk-fl { animation: mk-fl 5.4s ease-in-out infinite alternate; }
+@keyframes mk-fl { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
+#hxTree .mk-tr { animation: mk-tr 7s ease-in-out infinite alternate; }
+@keyframes mk-tr { from { transform: rotate(-1deg); } to { transform: rotate(1deg); } }
+#hxTree .mk-sw { animation: mk-sw 3.2s ease-in-out infinite alternate; }
+@keyframes mk-sw { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+#hxTree .mk-lt { animation: mk-lt 4.6s ease-in-out infinite alternate; }
+@keyframes mk-lt { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+#hxTree .mk-glow { animation: mk-glow 4.5s ease-in-out infinite alternate; }
+@keyframes mk-glow { from { opacity: 0.18; } to { opacity: 0.32; } }
+/* a bird pecks now and then, and once in a while flies up and comes back */
+#hxTree .mk-bd { animation: mk-bd 22s ease-in-out infinite; }
+#hxTree .mk-bd2 { animation-name: mk-peck; animation-delay: -9s; }
+@keyframes mk-bd {
+  0%, 8%, 13%, 60%, 74%, 100% { transform: none; }
+  10%, 12% { transform: rotate(10deg); }
+  64% { transform: translate(-6px, -16px); }
+  68% { transform: translate(-14px, -10px); }
+}
+@keyframes mk-peck { 0%, 30%, 36%, 70%, 76%, 100% { transform: none; } 33%, 73% { transform: rotate(-10deg); } }
+/* the butterfly drifts in a slow loop and beats its wings in short bursts */
+#hxTree .mk-bf { animation: mk-bf 9s ease-in-out infinite; }
+@keyframes mk-bf { 0%, 100% { transform: none; } 25% { transform: translate(4px, -4px); } 50% { transform: translate(0, -6px); } 75% { transform: translate(-4px, -2px); } }
+#hxTree .mk-wing { animation: mk-wing 3s linear infinite; }
+@keyframes mk-wing { 0%, 10%, 20%, 30%, 40%, 100% { transform: none; } 5%, 15%, 25%, 35% { transform: scaleX(0.35); } }
+/* the rabbit twitches, and hops once in a while */
+#hxTree .mk-rb { animation: mk-rb 26s ease-in-out infinite; }
+@keyframes mk-rb { 0%, 48%, 54%, 100% { transform: none; } 51% { transform: translateY(-5px); } }
+/* shooting stars cross the top right; hidden until the animation runs (so cards never show half of one) */
+#hxTree .ss { animation: mk-ss 30s linear infinite; animation-delay: 4s; }
+#hxTree .ss-often { animation-duration: 18s; }
+#hxTree .ss-2 { animation-delay: 13s; }
+@keyframes mk-ss { 0%, 96% { opacity: 0; transform: none; } 97% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translate(-40px, 26px); } }
+/* save battery while focusing */
+body.focusing #hxTree .tree * { animation-play-state: paused; }
 @keyframes tree-tw { 50% { opacity: .25; } }

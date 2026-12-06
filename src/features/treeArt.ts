@@ -44,10 +44,10 @@ export function seasonAt(month: number): Season {
   return 'winter';
 }
 
-/** Levels whose shape is drawn; above this the shape stays and one mark per 10 levels is shown. */
+/** Levels whose shape is drawn; above this the shape stays and one more mark per 10 levels joins the scene. */
 export const SHAPE_MAX = 7;
-/** Marks shown after Lv.8, one at a time (index = floor((level - 7) / 10)). */
-export const MARKS = ['', '花の株', '小鳥', 'ちょう', '小さな木', 'ブランコ', 'うさぎ', '灯り', '二羽の小鳥', '金色の葉'] as const;
+/** Marks gathered after Lv.8, one more every 10 levels (all marks up to floor((level - 7) / 10) are shown). */
+export const MARKS = ['', '花の株', '小鳥', 'ちょう', '遠くの若木', 'ブランコ', 'うさぎ', 'ランタン', '小鳥のつがい', '金色の葉'] as const;
 
 /** Ground line (the horizon sits about 20% above the bottom). */
 export const GROUND_Y = 160;
@@ -90,14 +90,26 @@ const TRUNK_SHADE = '#6a4f3c';
 const BLOSSOM = '#f4b6c8';
 const FRUIT: Record<Season, string> = { spring: '#e2574c', summer: '#e2574c', autumn: '#c8402f', winter: '#d9483b' };
 
-const SKY: Record<Exclude<Sky, 'none'>, { light: [string, string]; dark: [string, string] }> = {
-  day: { light: ['#b9dcf0', '#eef6f1'], dark: ['#2f4a5c', '#3e5866'] },
-  dawn: { light: ['#c9cbe6', '#f7dcc8'], dark: ['#36385a', '#6b5a5e'] },
-  dusk: { light: ['#d9c4dc', '#f8d2b4'], dark: ['#3e3450', '#6e5048'] },
-  night: { light: ['#1f2b36', '#2d3c46'], dark: ['#1a2530', '#27343e'] },
+/** Sky colors: top / middle / horizon (light scheme). Everything else in the background is mixed from these. */
+const SKY: Record<Exclude<Sky, 'none'>, [string, string, string]> = {
+  dawn: ['#8f9cc9', '#d6c2da', '#fbe2c6'],
+  day: ['#8cc4e6', '#c3e1f1', '#eef6f1'],
+  dusk: ['#6e68a4', '#d79fb0', '#f8c890'],
+  night: ['#111b29', '#1c2b3b', '#2c3f4e'],
 };
+/** Each season tints the lower sky a little (haze, clear blue, amber, grey blue). */
+const SEASON_TINT: Record<Season, string> = { spring: '#f6d7e0', summer: '#bfe3f2', autumn: '#f2d3a6', winter: '#dfe7ef' };
+function skyColors(sky: Exclude<Sky, 'none'>, season: Season, dark: boolean): [string, string, string] {
+  let [t, m, h] = SKY[sky];
+  if (sky !== 'night') {
+    m = mix(m, SEASON_TINT[season], 0.15);
+    h = mix(h, SEASON_TINT[season], 0.15);
+    if (dark) [t, m, h] = [t, m, h].map((c) => mix(c, '#16202a', 0.55)) as [string, string, string];
+  }
+  return [t, m, h];
+}
 function groundColors(season: Season, dark: boolean, sky: Sky): [string, string] {
-  if (season === 'winter') return dark || sky === 'night' ? ['#5d6a72', '#4e5a62'] : ['#eef3f6', '#dbe5ec'];
+  if (season === 'winter') return dark || sky === 'night' ? ['#6b7a90', '#566477'] : ['#eef3f6', '#dbe5ec'];
   if (dark || sky === 'night') return ['#3d5243', '#33473a'];
   return season === 'autumn' ? ['#e2e2b4', '#c9d096'] : ['#cfe5bb', '#a9cf95'];
 }
@@ -141,34 +153,94 @@ let seq = 0;
 const cloud = (x: number, y: number, w: number, h: number, o: number): string =>
   `<g fill="#ffffff" opacity="${o}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}"/><circle cx="${f(x + w * 0.42)}" cy="${y}" r="${f(h * 0.75)}"/></g>`;
 
-function skyLayer(sky: Sky, id: string): string {
-  if (sky === 'none') return '';
+/**
+ * Background unlocked by level (level index L): the reward is seeing farther, not more things.
+ * Lv.10 more stars + shooting stars, Lv.20 far mountains, Lv.30 the Milky Way (day: a thin high cloud),
+ * Lv.40 a moon halo / light rays at dawn and dusk, Lv.50 a warmer glow, Lv.60 a seasonal sky.
+ */
+export const SKY_UNLOCKS = [9, 19, 29, 39, 49, 59] as const;
+const [U_STARS, U_FAR, U_MILKY, U_HALO, U_WARM, U_SEASON] = SKY_UNLOCKS;
+
+interface Scene {
+  sky: Exclude<Sky, 'none'>;
+  season: Season;
+  dark: boolean;
+  L: number;
+  c: [string, string, string];
+  id: string;
+}
+
+/** Stars: the first 8 always, 3 more (one bright) from Lv.10. Kept away from the moon. */
+const STARS: [number, number, number][] = [[64, 16, 0.8], [96, 10, 0.9], [138, 18, 1.2], [182, 34, 0.8], [178, 92, 1.1], [16, 64, 0.8], [62, 52, 0.7], [150, 60, 0.8], [118, 30, 1.6], [190, 120, 0.8], [12, 104, 0.7]];
+
+function skyLayer(sc: Scene): string {
+  const { sky, season, dark, L, c, id } = sc,
+    G = GROUND_Y;
   let s = `<rect width="200" height="200" fill="url(#${id}s)"/>`;
-  if (sky === 'day')
-    s +=
-      '<circle cx="30" cy="28" r="15" fill="#fffbea" opacity=".6"/><circle cx="30" cy="28" r="9" fill="#f9d77e"/>' +
-      cloud(128, 24, 30, 8, 0.9) +
-      cloud(160, 40, 24, 7, 0.75);
-  if (sky === 'dawn') s += `<circle cx="34" cy="${GROUND_Y - 10}" r="26" fill="#fde6c4" opacity=".55"/><circle cx="34" cy="${GROUND_Y - 10}" r="10" fill="#f9d29a"/>`;
-  if (sky === 'dusk') s += `<circle cx="166" cy="${GROUND_Y - 10}" r="26" fill="#fbd6bd" opacity=".55"/><circle cx="166" cy="${GROUND_Y - 10}" r="10" fill="#f6b38a"/>`;
+  // a soft glow over the horizon, where the light comes from
+  s += `<ellipse cx="100" cy="${G - 8}" rx="120" ry="28" fill="${c[2]}" opacity="${L >= U_WARM ? 0.45 : 0.35}"/>`;
   if (sky === 'night') {
-    s += `<circle cx="166" cy="30" r="9" fill="#f1ead0"/><circle cx="171" cy="26" r="8" fill="url(#${id}s)"/>`;
-    const stars: [number, number, number][] = [[22, 22, 1.2], [46, 44, 0.8], [30, 76, 0.8], [62, 16, 0.8], [138, 18, 1.2], [182, 62, 0.8], [176, 96, 1.1], [18, 112, 0.8]];
-    stars.forEach(([x, y, r], i) => (s += `<circle${i % 3 === 0 ? ' class="tw"' : ''} cx="${x}" cy="${y}" r="${r}" fill="#ffffff" opacity=".85"/>`));
+    if (L >= U_MILKY) {
+      // the Milky Way: two faint bands across the sky (the crown hides the middle)
+      // a blurred band with a fine dust of stars (no hard edges)
+      const k = season === 'summer' && L >= U_SEASON ? 1.4 : 1;
+      s += `<filter id="${id}b" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="7"/></filter><g filter="url(#${id}b)" opacity="${(0.16 * k).toFixed(2)}"><path d="M-10 92 Q90 52 212 6" stroke="#c9d4f0" stroke-width="30" fill="none"/><path d="M-10 92 Q90 52 212 6" stroke="${L >= U_WARM ? '#f3d9b0' : '#e8ecf8'}" stroke-width="12" fill="none"/></g>`;
+      for (let i = 0; i < 24; i++) {
+        const t = (i * 0.618) % 1,
+          x = -6 + t * 214,
+          y = 92 - t * 86 + Math.sin(i * 2.3) * 7; // along the band, a little scattered
+        s += `<circle cx="${f(x)}" cy="${f(y)}" r="${i % 4 ? 0.45 : 0.75}" fill="#ffffff" opacity=".55"/>`;
+      }
+    }
+    if (season === 'winter' && L >= U_SEASON)
+      s += `<linearGradient id="${id}a" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7fe0b4"/><stop offset="1" stop-color="#7fb8e0"/></linearGradient><path d="M60 70 C96 42 128 72 160 46 C178 32 196 46 206 38 L206 56 C190 66 176 54 160 66 C128 92 96 64 60 86 Z" fill="url(#${id}a)" opacity=".3"/><path d="M90 50 C118 30 142 52 170 30 C186 20 200 28 206 24 L206 34 C192 40 182 34 170 42 C142 62 118 42 90 62 Z" fill="url(#${id}a)" opacity=".2"/>`;
+    STARS.slice(0, L >= U_STARS ? 11 : 8).forEach(([x, y, r], i) => (s += `<circle${i % 3 === 0 ? ' class="tw"' : ''} cx="${x}" cy="${y}" r="${r}" fill="#ffffff" opacity=".85"/>`));
+    // the moon, top left like the light on the crown
+    if (L >= U_HALO) {
+      const r = season === 'spring' && L >= U_SEASON ? 24 : 18; // a soft halo: two faint rings, not a flat disc
+      s += `<circle cx="36" cy="30" r="${r}" fill="#f1ead0" opacity=".05"/><circle cx="36" cy="30" r="${r * 0.7}" fill="#f1ead0" opacity=".07"/>`;
+    }
+    s += `<mask id="${id}n"><rect width="200" height="200" fill="#ffffff"/><circle cx="41" cy="26" r="8" fill="#000000"/></mask><circle cx="36" cy="30" r="9" fill="#f1ead0" mask="url(#${id}n)"/>`;
+    // shooting stars (only on the live home tree: invisible until the animation runs)
+    if (L >= U_STARS) {
+      s += `<linearGradient id="${id}m" x1="168" y1="18" x2="148" y2="31" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`;
+      s += `<path class="ss${L >= U_HALO ? ' ss-often' : ''}" d="M168 18 L148 31" stroke="url(#${id}m)" stroke-width="1.1" stroke-linecap="round" opacity="0"/>`;
+      if (season === 'autumn' && L >= U_SEASON) s += `<g transform="translate(-30 14)"><path class="ss ss-2" d="M168 18 L148 31" stroke="url(#${id}m)" stroke-width="1" stroke-linecap="round" opacity="0"/></g>`;
+    }
+    return s;
   }
+  if (sky === 'day') {
+    s += `<circle cx="30" cy="28" r="19" fill="#fff3c4" opacity="${dark ? 0.06 : 0.14}"/><circle cx="30" cy="28" r="13.5" fill="#fff3c4" opacity="${dark ? 0.15 : 0.3}"/><circle cx="30" cy="28" r="9" fill="#f9d77e"/>`;
+    if (L >= U_MILKY) s += `<ellipse cx="118" cy="54" rx="30" ry="1.6" fill="#ffffff" opacity=".35"/><ellipse cx="134" cy="58" rx="18" ry="1.2" fill="#ffffff" opacity=".3"/>`;
+    const o = season === 'winter' ? 0.7 : 0.9;
+    s += cloud(128, 24, 30, 8, o) + cloud(160, 40, 24, 7, o * 0.83);
+    return s;
+  }
+  // dawn and dusk: a low sun on the left, so the light agrees with the lit side of the crown
+  const [x, y, core, glow] = sky === 'dawn' ? [36, G - 14, '#fff1d6', '#fde6c4'] : [40, G - 8, '#f6a86a', '#fbd6bd'];
+  if (L >= U_HALO) [-0.5, -0.25, 0].forEach((a) => (s += `<path d="M${x} ${y} L${f(x + 220 * Math.cos(a - 0.12))} ${f(y + 220 * Math.sin(a - 0.12))} L${f(x + 220 * Math.cos(a))} ${f(y + 220 * Math.sin(a))} Z" fill="${c[2]}" opacity=".08"/>`));
+  s += `<circle cx="${x}" cy="${y}" r="30" fill="${glow}" opacity=".5"/><circle cx="${x}" cy="${y}" r="10" fill="${core}"/>`;
   return s;
 }
 
-function ground(id: string, sky: Sky, stage: number, far: string): string {
-  if (sky === 'none') return `<ellipse cx="100" cy="${GROUND_Y + 4}" rx="76" ry="9" fill="url(#${id}g)"/>`;
+/** Distance: far mountains (from Lv.20), a haze, the middle hill, then the near ground. Farther = closer to the sky color. */
+function landscape(sc: Scene | null, id: string, stage: number, gr: [string, string]): string {
   const G = GROUND_Y;
-  // a far hill, half transparent so it takes the sky's color (depth without more things)
-  let s = `<path d="M0 ${G - 12} C30 ${G - 30} 62 ${G - 24} 88 ${G - 14} C120 ${G - 2} 150 ${G - 30} 200 ${G - 20} V${G} H0 Z" fill="${far}" opacity=".55"/>`;
-  s += `<path d="M0 ${G} Q100 ${G - 10} 200 ${G} V200 H0 Z" fill="url(#${id}g)"/>`;
-  if (stage > 0) {
-    const w = 10 + stage * 7;
-    s += `<ellipse cx="100" cy="${G - 3.5}" rx="${w}" ry="2.6" fill="#000000" opacity=".1"/>`; // lies on the hill (its top is G-5)
+  if (!sc) return `<ellipse cx="100" cy="${G + 4}" rx="76" ry="9" fill="url(#${id}g)"/>`;
+  const { sky, season, L, c } = sc,
+    night = sky === 'night';
+  let s = '';
+  if (L >= U_FAR) {
+    const far = night ? mix(c[2], '#0f1a20', 0.45) : sc.dark ? '#4a5868' : mix(mix(c[2], gr[0], 0.3), c[0], 0.12);
+    s += `<path d="M0 ${G - 22} Q20 ${G - 46} 38 ${G - 48} Q66 ${G - 48} 100 ${G - 32} Q132 ${G - 46} 158 ${G - 44} Q182 ${G - 42} 200 ${G - 26} V${G} H0 Z" fill="${far}"/>`;
+    if (season === 'winter' && !night) s += `<path d="M24 ${G - 44} Q38 ${G - 50} 52 ${G - 46} Q44 ${G - 43} 38 ${G - 45} Q31 ${G - 42} 24 ${G - 44} Z M146 ${G - 43} Q158 ${G - 46} 170 ${G - 43} Q163 ${G - 41} 158 ${G - 42} Q152 ${G - 40} 146 ${G - 43} Z" fill="#f4f7fa"/>`;
   }
+  s += `<linearGradient id="${id}h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c[2]}" stop-opacity="0"/><stop offset="1" stop-color="${c[2]}" stop-opacity=".45"/></linearGradient><rect x="0" y="${G - 28}" width="200" height="28" fill="url(#${id}h)"/>`;
+  const mid = night ? '#22332e' : sc.dark ? '#3f5048' : mix(c[2], gr[0], 0.55);
+  s += `<path d="M0 ${G - 12} C30 ${G - 30} 62 ${G - 24} 88 ${G - 14} C120 ${G - 2} 150 ${G - 30} 200 ${G - 20} V${G} H0 Z" fill="${mid}" stroke="${c[2]}" stroke-width=".8" stroke-opacity="${night ? 0.25 : 0.5}"/>`;
+  s += `<path d="M0 ${G} Q100 ${G - 10} 200 ${G} V200 H0 Z" fill="url(#${id}g)"/>`;
+  if (season === 'winter' && (night || sc.dark)) s += `<path d="M0 ${G} Q100 ${G - 10} 200 ${G}" stroke="#cfd9e6" stroke-width="2" fill="none" opacity=".8"/>`;
+  if (stage > 0) s += `<ellipse cx="100" cy="${G - 3.5}" rx="${10 + stage * 7}" ry="2.6" fill="#000000" opacity=".1"/>`; // lies on the hill
   return s;
 }
 
@@ -273,37 +345,41 @@ const blossom = (x: number, y: number, k: number): string => `<circle cx="${f(x)
 const bird = (x: number, y: number, c: string, flip = false): string =>
   `<g transform="translate(${x} ${y})${flip ? ' scale(-1 1)' : ''}"><ellipse cx="0" cy="0" rx="5" ry="3.8" fill="${c}"/><circle cx="4" cy="-3" r="2.8" fill="${c}"/><circle cx="4.8" cy="-3.5" r=".7" fill="#22302a"/><path d="M6.6 -3 l2.6 .7 l-2.6 .7 Z" fill="#e7b65a"/></g>`;
 
-/** Draw a mark 1.5× around its anchor point (marks are small at phone size). */
-const big = (x: number, y: number, inner: string): string => `<g transform="translate(${f(x)} ${f(y)}) scale(1.5) translate(${f(-x)} ${f(-y)})">${inner}</g>`;
+/** A moving part: the CSS animation goes on this inner group (never on one with a transform attribute). */
+const moving = (cls: string, ox: number, oy: number, inner: string, delay = 0): string =>
+  `<g class="mk ${cls}" style="transform-origin:${f(ox)}px ${f(oy)}px${delay ? `;animation-delay:${delay}s` : ''}">${inner}</g>`;
+/** Scale a mark around its anchor (marks are small at phone size). */
+const sized = (x: number, y: number, k: number, inner: string): string => `<g transform="translate(${f(x)} ${f(y)}) scale(${k}) translate(${f(-x)} ${f(-y)})">${inner}</g>`;
 
-/** The one mark shown for this decade above Lv.8 (it replaces the previous one). Placed beside the crown, on the ground. */
-function mark(m: number, st: Stage, night: boolean): string {
-  const G = GROUND_Y,
-    [, cy] = crownCenter(st),
-    L = Math.max(30, 100 - st.rx - 10), // left of the crown
-    R = Math.min(170, 100 + st.rx + 6); // right of the crown
-  switch (m) {
-    case 1:
-      return big(L, G, [[L - 6, G + 1], [L, G - 1], [L + 6, G + 2]].map(([x, y], i) => `<path d="M${x} ${y} v-7" stroke="#5d9b62" stroke-width="1.6"/><circle cx="${x}" cy="${y - 8}" r="3.4" fill="${['#f4b6c8', '#f6d58a', '#f4b6c8'][i]}"/><circle cx="${x}" cy="${y - 8}" r="1.1" fill="#fff4c4"/>`).join(''));
-    case 2:
-      return big(R, G - 3, bird(R, G - 3, '#6b8fc9'));
-    case 3:
-      return big(L, cy + 10, `<g transform="translate(${f(L)} ${f(cy + 10)})"><ellipse cx="-3.4" cy="0" rx="3.8" ry="2.6" fill="#f2a5a0" transform="rotate(-20 -3.4 0)"/><ellipse cx="3.4" cy="0" rx="3.8" ry="2.6" fill="#f2a5a0" transform="rotate(20 3.4 0)"/><rect x="-.6" y="-3" width="1.2" height="6" rx=".6" fill="#5b4636"/></g>`);
-    case 4:
-      return big(R, G, `<rect x="${f(R - 2)}" y="${G - 14}" width="4" height="14" rx="1" fill="${TRUNK}"/><circle cx="${f(R)}" cy="${G - 20}" r="9" fill="#5fa874"/><circle cx="${f(R - 3)}" cy="${G - 23}" r="4.5" fill="#9fcf9f"/>`);
-    case 5: {
-      const top = cy + st.ry * 0.55;
-      return `<path d="M68 ${f(top)} V${G - 16} M84 ${f(top)} V${G - 16}" stroke="#6a4f3c" stroke-width="1.4"/><rect x="64" y="${G - 17}" width="24" height="5" rx="2.5" fill="${TRUNK}"/>`;
-    }
-    case 6:
-      return big(L, G, `<g transform="translate(${f(L)} ${G})"><ellipse cx="0" cy="-3" rx="6" ry="4.2" fill="#f5f1ea"/><circle cx="4.6" cy="-6" r="3" fill="#f5f1ea"/><ellipse cx="3.8" cy="-10" rx="1.1" ry="3" fill="#f5f1ea"/><ellipse cx="5.8" cy="-9.8" rx="1.1" ry="2.8" fill="#f5f1ea"/><circle cx="5.6" cy="-6.2" r=".6" fill="#22302a"/></g>`);
-    case 7:
-      return big(R, G, `<rect x="${f(R - 1)}" y="${G - 22}" width="2" height="22" fill="#5b4636"/><rect x="${f(R - 5)}" y="${G - 30}" width="10" height="9" rx="2" fill="${night ? '#ffe7a3' : '#f3e2b5'}"/>${night ? `<circle cx="${f(R)}" cy="${G - 25}" r="12" fill="#ffe7a3" opacity=".25"/>` : ''}`);
-    case 8:
-      return big(R - 6, G - 3, bird(R - 12, G - 3, '#6b8fc9') + bird(R, G - 2, '#e39a62', true));
-    default:
-      return '';
-  }
+/**
+ * Marks gathered from Lv.18, one more every 10 levels; they stay (the scene fills up like a garden).
+ * Each has a fixed place so they never overlap: left gap (butterfly, swing), right gap (far sapling, lantern),
+ * the near strip of ground (flowers, birds, rabbit). Colors are limited to pink, gold, blue and orange.
+ */
+function marks(m: number, st: Stage, night: boolean, farColor: string): string {
+  const [, cy] = crownCenter(st),
+    under = cy + st.ry * 0.62; // just inside the crown's lower edge (ropes start hidden in the leaves)
+  const out: string[] = [];
+  const add = (i: number, svg: string): void => {
+    if (m >= i) out.push(`<g data-mk="${i}">${svg}</g>`);
+  };
+  // 4: a young tree far away on the hill (behind everything else)
+  add(4, moving('mk-tr', 176, 146, sized(176, 146, 0.8, `<rect x="174.5" y="132" width="3" height="14" rx="1" fill="${mix(TRUNK, farColor, 0.4)}"/><circle cx="176" cy="128" r="8" fill="${mix('#5fa874', farColor, 0.4)}"/><circle cx="173.5" cy="125.5" r="4" fill="${mix('#9fcf9f', farColor, 0.4)}"/>`)));
+  // 5: a swing hanging from the left branch
+  add(5, moving('mk-sw', 73, under, `<path d="M66 ${f(under)} V140 M80 ${f(under)} V140" stroke="#6a4f3c" stroke-width="1.2"/><rect x="62" y="139" width="22" height="4" rx="2" fill="${TRUNK}"/>`));
+  // 7: a lantern hanging from the right branch, lit at night
+  add(7, moving('mk-lt', 134, under, `<path d="M134 ${f(under)} V122" stroke="#5b4636" stroke-width="1"/>${night ? '<circle class="mk-glow" cx="134" cy="128" r="11" fill="#ffe7a3" opacity=".25"/>' : ''}<rect x="129.5" y="121" width="9" height="2.4" rx="1" fill="#5b4636"/><rect x="130.5" y="123" width="7" height="9" rx="2.5" fill="${night ? '#ffe7a3' : '#f2cf72'}"/><rect x="130" y="131.6" width="8" height="1.8" rx=".9" fill="#5b4636"/>`));
+  // 3: a butterfly in the left gap (asleep at night)
+  if (!night)
+    add(3, moving('mk-bf', 24, 96, `<g transform="translate(24 96) scale(1.4)"><g class="mk-wing" style="transform-origin:0px 0px"><ellipse cx="-3.4" cy="0" rx="3.8" ry="2.6" fill="#f4b6c8" transform="rotate(-20 -3.4 0)"/><ellipse cx="3.4" cy="0" rx="3.8" ry="2.6" fill="#f4b6c8" transform="rotate(20 3.4 0)"/></g><rect x="-.6" y="-3" width="1.2" height="6" rx=".6" fill="#5b4636"/></g>`));
+  // 1: flowers on the near ground, left; each stem sways on its own
+  add(1, sized(36, 184, 1.6, [[30, 185], [36, 183], [42, 186]].map(([x, y], i) => moving('mk-fl', x, y, `<path d="M${x} ${y} v-7" stroke="#5d9b62" stroke-width="1.6"/><circle cx="${x}" cy="${y - 8}" r="3.4" fill="${['#f4b6c8', '#f2cf72', '#f4b6c8'][i]}"/><circle cx="${x}" cy="${y - 8}" r="1.1" fill="#fff4c4"/>`, -1.8 * i)).join('')));
+  // 6: a rabbit on the near ground, right of the trunk
+  add(6, moving('mk-rb', 124, 170, sized(124, 170, 1.25, `<g transform="translate(124 170)"><ellipse cx="0" cy="-3" rx="6" ry="4.2" fill="#f5f1ea"/><circle cx="4.6" cy="-6" r="3" fill="#f5f1ea"/><ellipse cx="3.8" cy="-10" rx="1.1" ry="3" fill="#f5f1ea"/><ellipse cx="5.8" cy="-9.8" rx="1.1" ry="2.8" fill="#f5f1ea"/><circle cx="5.6" cy="-6.2" r=".6" fill="#22302a"/></g>`)));
+  // 2 and 8: a bird on the right, later joined by a second one facing it
+  add(2, moving('mk-bd', 150, 156, sized(150, 156, 1.2, bird(150, 156, '#8197b5'))));
+  add(8, moving('mk-bd mk-bd2', 170, 157, sized(170, 157, 1.2, bird(170, 157, '#d6a47e', true))));
+  return out.join('');
 }
 
 /** The tree for a level index (0 = Lv.1). */
@@ -311,7 +387,7 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
   const L = Math.max(0, Math.floor(level)),
     stage = Math.min(L, SHAPE_MAX),
     m = L > SHAPE_MAX ? Math.min(MARKS.length - 1, Math.floor((L - SHAPE_MAX) / 10)) : 0,
-    grow = 1 + Math.min(0.2, 0.03 * m), // after Lv.8 the crown still widens a little each decade
+    grow = 1 + Math.min(0.08, 0.01 * m), // after Lv.8 the crown widens a little (capped, the gaps beside it hold the marks)
     st = { ...STAGES[stage], rx: STAGES[stage].rx * grow, ry: STAGES[stage].ry * (1 + (grow - 1) * 0.6) },
     sky = o.sky || 'none',
     season = o.season || 'summer',
@@ -319,21 +395,21 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
     night = sky === 'night',
     // at night the leaves are a quarter darker, so the tree sits in the scene instead of glowing
     leaves = night ? { light: mix(LEAVES[season].light, '#1a2530', 0.25), mid: mix(LEAVES[season].mid, '#1a2530', 0.25), dark: mix(LEAVES[season].dark, '#1a2530', 0.25) } : LEAVES[season],
-    // the light side warms at Lv.50 and turns golden at Lv.100 (and with the last mark)
     // the light side warms at Lv.50; at Lv.100 (and with the last mark) the top clump turns golden
     gold = L >= 99 || m === 9 ? '#f2cf72' : '',
     highlight = season === 'winter' ? '#e4ece8' : L >= 49 ? (season === 'autumn' ? '#f7d68e' : '#b8db92') : leaves.light,
-    skyC = sky === 'none' ? SKY.day.light : SKY[sky][dark ? 'dark' : 'light'],
     gr = groundColors(season, dark, sky),
+    id = `tr${++seq}`,
+    sc: Scene | null = sky === 'none' ? null : { sky, season, dark, L, c: skyColors(sky, season, dark), id },
+    skyC = sc ? sc.c : SKY.day,
+    farColor = sc ? (night ? '#22332e' : mix(sc.c[2], gr[0], 0.55)) : gr[0],
     // small trees show fewer collected leaves so the crown stays calm
     lf = Math.min(stage >= 5 ? LEAF_MAX : stage, Math.max(0, Math.floor(o.leaves || 0))),
-    id = `tr${++seq}`,
     z = ZOOM[stage];
-  let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset="1" stop-color="${skyC[1]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset="1" stop-color="${gr[1]}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
-  s += skyLayer(sky, id);
+  let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset=".55" stop-color="${skyC[1]}"/><stop offset=".8" stop-color="${skyC[2]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset="1" stop-color="${gr[1]}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
+  if (sc) s += skyLayer(sc);
   if (z !== 1) s += `<g transform="translate(100 ${GROUND_Y}) scale(${z}) translate(-100 -${GROUND_Y})">`;
-  // the far hill's color: night and dark are deep, otherwise a lighter version of the season's ground
-  s += ground(id, sky, stage, sky === 'night' ? '#2c3d3a' : dark ? '#3a4f45' : season === 'winter' ? '#dfe8ee' : season === 'autumn' ? '#d8d6a6' : '#b4d4b0');
+  s += landscape(sc, id, stage, gr);
   if (stage === 0) {
     s += `<ellipse cx="100" cy="${GROUND_Y - 1}" rx="14" ry="4.5" fill="#b89a76"/><ellipse cx="100" cy="${GROUND_Y - 4}" rx="6" ry="4.5" fill="#8a5a2b"/><ellipse cx="98" cy="${GROUND_Y - 5.5}" rx="2" ry="1.2" fill="#a9774a"/>`;
   } else if (stage === 1) {
@@ -346,7 +422,7 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
     else if ((stage >= 6 && season !== 'winter') || (season === 'spring' && stage >= 3)) s += spots(st, blossom);
     s += '</g></g>';
   }
-  s += mark(m, st, sky === 'night');
+  s += marks(m, st, night, farColor);
   if (z !== 1) s += '</g>';
   return s + '</g></svg>';
 }

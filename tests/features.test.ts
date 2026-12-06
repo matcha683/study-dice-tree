@@ -337,17 +337,19 @@ describe('tree art', () => {
     expect([seasonAt(3), seasonAt(6), seasonAt(9), seasonAt(0)]).toEqual(['spring', 'summer', 'autumn', 'winter']);
   });
 
-  it('changes shape up to Lv.8, then shows one mark per 10 levels instead of piling things up', () => {
+  it('changes shape up to Lv.8, then gathers one more mark every 10 levels (they stay)', () => {
     const shapes = [0, 1, 2, 3, 4, 5, 6, 7].map((l) => strip(treeSvg(l, { sky: 'day' }).replace(/aria-label="[^"]*"/, '')));
     expect(new Set(shapes).size).toBe(8);
-    const sizes = [17, 27, 37, 47, 57, 67, 77, 87, 97].map((l) => count(treeSvg(l, { sky: 'day' })) - count(treeSvg(7, { sky: 'day' })));
-    for (const extra of sizes) expect(extra).toBeLessThanOrEqual(12); // one small mark at most
+    const marks = (l: number, sky: 'day' | 'night' = 'day'): number[] => [...treeSvg(l, { sky }).matchAll(/data-mk="(\d)"/g)].map((x) => Number(x[1])).sort();
+    expect([7, 17, 27, 37, 47, 57, 67, 77, 87, 97].map((l) => marks(l).length)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 8]);
+    expect(marks(87)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]); // earlier marks stay
+    expect(marks(87, 'night')).not.toContain(3); // the butterfly sleeps at night
     expect(strip(treeSvg(12, { sky: 'day' })).replace(/Lv\.\d+/, '')).toBe(strip(treeSvg(8, { sky: 'day' })).replace(/Lv\.\d+/, ''));
     expect(MARKS.length).toBe(10);
   });
 
   it('stays calm: few shapes, at most three blossoms or fruit', () => {
-    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter', leaves: 99 }))).toBeLessThan(64);
+    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter', leaves: 99 }))).toBeLessThan(130);
     expect((treeSvg(7, { fruit: true }).match(/class="fruit"/g) || []).length).toBe(3);
     expect(treeSvg(7, { fruit: true })).not.toContain('#f4b6c8'); // blossoms turn into fruit, not both
   });
@@ -368,7 +370,38 @@ describe('tree art', () => {
     expect(treeSvg(7, { season: 'summer' })).not.toContain('#fbfdff');
     const clumps = (l: number): number => (treeSvg(l).match(/fill="#2a7d4f"/g) || []).length;
     expect([2, 3, 4, 5, 6, 7].map(clumps)).toEqual([3, 4, 5, 7, 7, 7]);
-    expect(treeSvg(7, { sky: 'day' })).toContain('opacity=".55"'); // the far hill
+    expect(treeSvg(7, { sky: 'day' })).toContain('stroke-opacity="0.5"'); // the middle hill's lit ridge
+  });
+
+  it('unlocks the sky with levels: shooting stars, far mountains, the Milky Way, a seasonal sky', () => {
+    const night = (l: number, season: 'summer' | 'autumn' | 'winter' = 'summer'): string => treeSvg(l, { sky: 'night', season });
+    expect(night(5)).not.toContain('class="ss');
+    expect(night(9)).toContain('class="ss"');
+    expect(night(18)).not.toContain('Q132');
+    expect(night(19)).toContain('Q132'); // far mountains
+    expect(night(28)).not.toContain('#c9d4f0');
+    expect(night(29)).toContain('#c9d4f0'); // the Milky Way
+    expect(night(59, 'winter')).toContain('#7fe0b4'); // aurora
+    expect((night(59, 'autumn').match(/class="ss/g) || []).length).toBe(2);
+    // the shooting star is invisible in a still picture (the share card)
+    expect(night(39)).toMatch(/class="ss ss-often"[^>]*opacity="0"/);
+    // the sun, the moon and the low sun stay on the left, like the light on the crown
+    expect(treeSvg(20, { sky: 'dusk' })).toContain('cx="40"');
+  });
+
+  it('every level, sky and season: hex colors only, local ids only, no animation on a transformed group', () => {
+    for (const sky of ['day', 'dawn', 'dusk', 'night', 'none'] as const)
+      for (const season of ['spring', 'summer', 'autumn', 'winter'] as const)
+        for (const L of [0, 3, 9, 19, 29, 39, 49, 59, 69, 89, 99])
+          for (const dark of [false, true]) {
+            const svg = treeSvg(L, { sky, season, dark, fruit: L % 2 === 1, leaves: 12 });
+            expect(svg).not.toMatch(/var\(|rgba?\(/);
+            const ids = new Set([...svg.matchAll(/ id="([^"]+)"/g)].map((x) => x[1]));
+            for (const [, ref] of svg.matchAll(/url\(#([^)]+)\)/g)) expect(ids.has(ref)).toBe(true);
+            // CSS animations replace a transform attribute, so animated elements must not have one
+            expect(svg).not.toMatch(/<[a-z]+ [^>]*class="(?:mk |mk-wing|mk-glow|ss|tw)[^"]*"[^>]*transform=/);
+            expect(svg).not.toMatch(/<[a-z]+ [^>]*transform="[^"]*"[^>]*class="(?:mk |mk-wing|mk-glow|ss|tw)/);
+          }
   });
 
   it('is deterministic apart from the unique ids', () => {
