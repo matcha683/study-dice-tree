@@ -21,12 +21,27 @@ export interface TreeOptions {
   season?: Season;
   /** dark color scheme: a darker sky and ground */
   dark?: boolean;
-  /** leaves collected by focusing without leaving the app: shown as small yellow leaves (up to LEAF_MAX) */
+  /** leaves collected by focusing without leaving the app: small yellow leaves; every LEAF_MAX of them ripen into a golden fruit */
   leaves?: number;
 }
 
 /** At most this many collected leaves are drawn, so the crown never gets busy. */
 export const LEAF_MAX = 12;
+/** Golden fruit hanging under the crown: one per LEAF_MAX collected leaves, at most this many. */
+export const GOLD_MAX = 5;
+
+/**
+ * How collected leaves show on a tree: every LEAF_MAX leaves ripen into one golden fruit and the crown
+ * starts over, so the yellow never covers the tree. Past GOLD_MAX fruit the leaves stay at LEAF_MAX.
+ * Small trees show fewer (stage = growth stage 0–7; no crown at 0–1).
+ */
+export function leafShow(n: number, stage: number): { leaves: number; gold: number } {
+  const all = Math.max(0, Math.floor(n || 0)),
+    big = stage >= 5,
+    gold = Math.min(big ? GOLD_MAX : stage >= 3 ? 2 : 0, Math.floor(all / LEAF_MAX)),
+    rest = Math.min(LEAF_MAX, all - gold * LEAF_MAX);
+  return { leaves: stage < 2 ? 0 : Math.min(big ? LEAF_MAX : stage, rest), gold };
+}
 
 /** Sky for a clock hour (the real time, not the app's 4:00 day boundary). */
 export function skyAt(hour: number): Sky {
@@ -331,6 +346,22 @@ function collected(st: Stage, n: number, color: string): string {
   return d ? `<path class="tree-leaf" d="${d}" fill="${color}"/>` : '';
 }
 
+/** Where golden fruit hang: along the crown's lower edge, clear of the swing and lantern ropes. */
+const GOLD_SPOTS: [number, number][] = [[-0.14, 0.7], [0.2, 0.72], [0.4, 0.6], [-0.02, 0.8], [-0.44, 0.62]];
+function goldFruit(st: Stage, n: number): string {
+  const [cx, cy] = crownCenter(st),
+    k = Math.min(1.1, st.rx / 50);
+  return GOLD_SPOTS.slice(0, n)
+    .map(([dx, dy]) => {
+      const x = cx + dx * st.rx,
+        y = cy + dy * st.ry,
+        r = 3.6 * k;
+      // a short stem from the leaves, the fruit lit from the top left (shade, body, warm highlight)
+      return `<g class="gold-fruit"><path d="M${f(x)} ${f(y - r - 3 * k)} V${f(y - r + 0.5)}" stroke="#6a4f3c" stroke-width="${f(0.9 * k)}" stroke-linecap="round"/><circle cx="${f(x + 0.5 * k)}" cy="${f(y + 0.5 * k)}" r="${f(r)}" fill="#c99a2e"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 0.9)}" fill="#f2c94c"/><circle cx="${f(x - r * 0.35)}" cy="${f(y - r * 0.35)}" r="${f(r * 0.3)}" fill="#fff4c4"/></g>`;
+    })
+    .join('');
+}
+
 /** Small round things in the crown (blossoms or fruit): fixed places, at most three so the crown stays calm. */
 const SPOTS: [number, number][] = [[-0.45, 0.12], [0.22, -0.28], [0.52, 0.22], [-0.12, 0.46], [-0.18, -0.52]];
 function spots(st: Stage, draw: (x: number, y: number, r: number) => string): string {
@@ -467,8 +498,8 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
     sc: Scene | null = sky === 'none' ? null : { sky, season, dark, L, c: skyColors(sky, season, dark), id },
     skyC = sc ? sc.c : SKY.day,
     farColor = sc ? (night ? '#22332e' : mix(sc.c[2], gr[0], 0.55)) : gr[0],
-    // small trees show fewer collected leaves so the crown stays calm
-    lf = Math.min(stage >= 5 ? LEAF_MAX : stage, Math.max(0, Math.floor(o.leaves || 0))),
+    // collected leaves: every 12 ripen into a golden fruit, so the crown never turns all yellow
+    lf = leafShow(o.leaves || 0, stage),
     z = ZOOM[stage];
   let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset=".55" stop-color="${skyC[1]}"/><stop offset=".8" stop-color="${skyC[2]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset="1" stop-color="${gr[1]}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
   if (sc) s += skyLayer(sc);
@@ -480,7 +511,7 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
     const top = GROUND_Y - 22;
     s += `<g class="tree-body"><g class="tree-crown"><path d="M100 ${GROUND_Y - 2} C99 ${GROUND_Y - 10} 101 ${top + 8} 100 ${top}" stroke="#5d9b62" stroke-width="2.2" fill="none" stroke-linecap="round"/><path d="M100 ${top} Q92 ${top - 7} 86 ${top - 2} Q93 ${top + 4} 100 ${top} Z" fill="#8cc98f"/><path d="M100 ${top} Q108 ${top - 7} 114 ${top - 2} Q107 ${top + 4} 100 ${top} Z" fill="#5fa874"/></g></g>`;
   } else {
-    s += `<g class="tree-body">${trunk(st)}<g class="tree-crown">${branches(st)}${crown(st, stage, leaves, highlight, season === 'winter', gold)}${collected(st, lf, '#ffe27a')}`;
+    s += `<g class="tree-body">${trunk(st)}<g class="tree-crown">${branches(st)}${crown(st, stage, leaves, highlight, season === 'winter', gold)}${collected(st, lf.leaves, '#ffe27a')}${goldFruit(st, lf.gold)}`;
     // blossoms from 花の大樹 (or in spring); when the weekly goal is reached they become fruit
     if (o.fruit) s += spots(st, (x, y, k) => `<g class="fruit"><circle cx="${f(x)}" cy="${f(y)}" r="${f(4.6 * k)}" fill="${FRUIT[season]}"/><circle cx="${f(x - 1.5 * k)}" cy="${f(y - 1.5 * k)}" r="${f(1.3 * k)}" fill="#ffffff" opacity=".6"/></g>`);
     else if ((stage >= 6 && season !== 'winter') || (season === 'spring' && stage >= 3)) s += spots(st, blossom);

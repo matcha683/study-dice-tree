@@ -9,7 +9,7 @@ import { DAY_START_HOUR, appDay, appDayTime } from '../src/features/day';
 import { EXTRA } from '../src/legacy/extraQuestions';
 import { BASE } from '../src/legacy/data';
 import { BACKUP_APP, makeBackup, parseBackup } from '../src/native/backup';
-import { LEAF_MAX, MARKS, blobPath, seasonAt, skyAt, treeSvg } from '../src/features/treeArt';
+import { GOLD_MAX, LEAF_MAX, MARKS, blobPath, leafShow, seasonAt, skyAt, treeSvg } from '../src/features/treeArt';
 import { fiscalYear, monthLabel, monthSlot, yearMondays, yearStats, yearSubjects, yearTreeSvg, yearsWithData } from '../src/features/yearTree';
 
 describe('app day (4:00 – 27:59)', () => {
@@ -349,7 +349,7 @@ describe('tree art', () => {
   });
 
   it('stays calm: few shapes, at most three blossoms or fruit', () => {
-    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter', leaves: 99 }))).toBeLessThan(170);
+    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter', leaves: 99 }))).toBeLessThan(190);
     expect((treeSvg(7, { fruit: true }).match(/class="fruit"/g) || []).length).toBe(3);
     expect(treeSvg(7, { fruit: true })).not.toContain('#f4b6c8'); // blossoms turn into fruit, not both
   });
@@ -375,9 +375,23 @@ describe('tree art', () => {
     const lf = (svg: string): number => ((svg.match(/class="tree-leaf" d="([^"]*)"/) || ['', ''])[1].match(/M/g) || []).length;
     expect(lf(treeSvg(7, { leaves: 0 }))).toBe(0);
     expect(lf(treeSvg(7, { leaves: 5 }))).toBe(5);
+    expect(lf(treeSvg(7, { leaves: 11 }))).toBe(11);
     expect(lf(treeSvg(7, { leaves: 300 }))).toBe(LEAF_MAX);
     expect(lf(treeSvg(2, { leaves: 300 }))).toBe(2); // a small tree shows fewer
     expect(lf(treeSvg(0, { leaves: 300 }))).toBe(0); // the seed has no crown
+  });
+
+  it('ripens every 12 collected leaves into a golden fruit, so the crown never turns all yellow', () => {
+    expect(leafShow(11, 7)).toEqual({ leaves: 11, gold: 0 });
+    expect(leafShow(12, 7)).toEqual({ leaves: 0, gold: 1 });
+    expect(leafShow(29, 7)).toEqual({ leaves: 5, gold: 2 });
+    expect(leafShow(60, 7)).toEqual({ leaves: 0, gold: GOLD_MAX });
+    expect(leafShow(999, 7)).toEqual({ leaves: LEAF_MAX, gold: GOLD_MAX }); // full, never more
+    expect(leafShow(999, 3)).toEqual({ leaves: 3, gold: 2 }); // small trees show fewer
+    expect(leafShow(999, 1)).toEqual({ leaves: 0, gold: 0 }); // no crown yet
+    expect(leafShow(-3, 7)).toEqual({ leaves: 0, gold: 0 });
+    const gf = (n: number): number => (treeSvg(97, { leaves: n }).match(/class="gold-fruit"/g) || []).length;
+    expect([0, 12, 36, 200].map(gf)).toEqual([0, 1, 3, GOLD_MAX]);
   });
 
   it('keeps winter quiet: snow on the top clumps, no blossoms; clumps grow with the stage', () => {
