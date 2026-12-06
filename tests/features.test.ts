@@ -338,6 +338,11 @@ describe('tree art', () => {
     expect([seasonAt(3), seasonAt(6), seasonAt(9), seasonAt(0)]).toEqual(['spring', 'summer', 'autumn', 'winter']);
   });
 
+  it('draws square corners when the tree spans the screen (home), rounded ones elsewhere', () => {
+    expect(treeSvg(20, { sky: 'day' })).toContain('rx="24"');
+    expect(treeSvg(20, { sky: 'day', edge: true })).not.toContain('rx="24"');
+  });
+
   it('changes shape up to Lv.8, then gathers one more mark every 10 levels (they stay)', () => {
     const shapes = [0, 1, 2, 3, 4, 5, 6, 7].map((l) => strip(treeSvg(l, { sky: 'day' }).replace(/aria-label="[^"]*"/, '')));
     expect(new Set(shapes).size).toBe(8);

@@ -23,6 +23,8 @@ export interface TreeOptions {
   dark?: boolean;
   /** leaves collected by focusing without leaving the app: small yellow leaves; every LEAF_MAX of them ripen into a golden fruit */
   leaves?: number;
+  /** [app] drawn edge to edge (home): square corners instead of the rounded card */
+  edge?: boolean;
 }
 
 /** At most this many collected leaves are drawn, so the crown never gets busy. */
@@ -501,7 +503,7 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
     // collected leaves: every 12 ripen into a golden fruit, so the crown never turns all yellow
     lf = leafShow(o.leaves || 0, stage),
     z = ZOOM[stage];
-  let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset=".55" stop-color="${skyC[1]}"/><stop offset=".8" stop-color="${skyC[2]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset="1" stop-color="${gr[1]}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
+  let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' || o.edge ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset=".55" stop-color="${skyC[1]}"/><stop offset=".8" stop-color="${skyC[2]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset="1" stop-color="${gr[1]}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
   if (sc) s += skyLayer(sc);
   if (z !== 1) s += `<g transform="translate(100 ${GROUND_Y}) scale(${z}) translate(-100 -${GROUND_Y})">`;
   s += landscape(sc, id, stage, gr);

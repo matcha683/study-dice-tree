@@ -39,6 +39,7 @@ describe('Study Dice Tree engine', () => {
     expect(tabs).not.toContain('ノート');
     expect(tabs).not.toContain('計画'); // only on claude.ai (the calendar is under 目標)
     expect(main().querySelector('#hxTree svg')).not.toBeNull();
+    expect(main().querySelector('#hxTree svg')?.innerHTML).not.toContain('rx="24"'); // edge to edge on home
   });
 
   it.each([

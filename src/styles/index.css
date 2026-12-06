@@ -100,7 +100,9 @@ body.focusing .timer { font-size: 64px; }
 nav button { flex: 1 1 0; min-width: 0; padding: 13px 2px; font-size: 12px; white-space: nowrap; }
 
 /* [app] the tree with its sky: bigger on home, swaying leaves and twinkling stars */
-#hxTree .tree { width: min(240px, 70vw); height: min(240px, 70vw); margin: 8px auto 4px; }
+/* the home tree spans the screen from edge to edge (the body has 20px side padding; at most 560px wide) */
+#hxTree { margin: 8px -20px 4px; }
+#hxTree .tree { width: 100%; height: auto; aspect-ratio: 1; margin: 0; }
 .tree-crown { transform-origin: 100px 160px; animation: tree-sway 6s ease-in-out infinite; }
 /* level up: the new shape grows in with a little spring */
 #hxTree.grow .tree-body { transform-origin: 100px 160px; animation: tree-grow 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
