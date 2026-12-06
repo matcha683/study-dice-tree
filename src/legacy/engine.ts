@@ -546,13 +546,13 @@ const NAV: [NavId, string, TabId[]][] = [
   ['home', 'ホーム', ['home']], ['quiz', '問題', ['quiz']], ['focus', '集中', ['pomo', 'dice']],
   ['log', '記録', ['log', 'note']], ['goal', '目標', ['goal', 'mat', 'plan']],
 ];
-const PAGE_NAME: Record<TabId, string> = { home: 'ホーム', quiz: '問題', pomo: 'タイマー', dice: 'サイコロ', log: '記録', note: 'ノート', goal: '目標', mat: '教材', plan: '計画' };
+const PAGE_NAME: Record<TabId, string> = { home: 'ホーム', quiz: '問題', pomo: 'ポモドーロ', dice: 'サイコロ', log: '記録', note: 'ノート', goal: '目標', mat: '教材', plan: '計画' };
 /** Cut-paper icons (24px, no outlines): one shape, holes cut with evenodd, a light piece from the top left (.hl, active only). */
 const NAV_ICON: Record<NavId, string> = {
-  home: '<path fill-rule="evenodd" d="M3.5 11.2 12 4l8.5 7.2V19a1.8 1.8 0 0 1-1.8 1.8H5.3A1.8 1.8 0 0 1 3.5 19ZM10.2 20v-3.8a1.8 1.8 0 0 1 3.6 0V20Z"/><path class="hl" d="M3.5 11.2 12 4v3l-6.6 5.6Z"/>',
-  quiz: '<rect x="7.5" y="2.6" width="12.5" height="16" rx="2.5" opacity=".4" transform="rotate(9 13.75 10.6)"/><path fill-rule="evenodd" d="M6.5 5h8A2.5 2.5 0 0 1 17 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-8A2.5 2.5 0 0 1 4 18.5v-11A2.5 2.5 0 0 1 6.5 5ZM7.2 9.6h6.6v1.8H7.2ZM7.2 13.6h4.4v1.8H7.2Z"/><path class="hl" d="M6.5 5h8L4 8.2v-.7A2.5 2.5 0 0 1 6.5 5Z"/>',
+  home: '<path fill-rule="evenodd" d="M3.5 11.2 12 4l8.5 7.2V19a1.8 1.8 0 0 1-1.8 1.8H5.3A1.8 1.8 0 0 1 3.5 19ZM10.2 21.5v-5.3a1.8 1.8 0 0 1 3.6 0v5.3Z"/><path class="hl" d="M3.5 11.2 12 4v3l-6.6 5.6Z"/>',
+  quiz: '<rect x="6.6" y="3" width="12.5" height="16" rx="2.5" opacity=".4" transform="rotate(8 6.6 19)"/><path fill-rule="evenodd" d="M6.5 5h8A2.5 2.5 0 0 1 17 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-8A2.5 2.5 0 0 1 4 18.5v-11A2.5 2.5 0 0 1 6.5 5ZM7.2 9.6h6.6v1.8H7.2ZM7.2 13.6h4.4v1.8H7.2Z"/><path class="hl" d="M6.5 5h8L4 8.2v-.7A2.5 2.5 0 0 1 6.5 5Z"/>',
   focus: '<rect x="9.8" y="2.4" width="4.4" height="2.2" rx="1.1"/><path fill-rule="evenodd" d="M12 5.6a7.9 7.9 0 1 1 0 15.8 7.9 7.9 0 1 1 0-15.8ZM11.1 8.4h1.8v5.6h-1.8Z"/><path class="hl" d="M5.6 11.4a6.8 6.8 0 0 1 4-4.2l.5 1.3a5.4 5.4 0 0 0-3.2 3.3Z"/>',
-  log: '<rect x="3.5" y="13" width="4.6" height="8" rx="1.6"/><rect x="9.7" y="8.6" width="4.6" height="12.4" rx="1.6"/><rect x="15.9" y="4" width="4.6" height="17" rx="1.6"/><path class="hl" d="M17.5 4h1.4a1.6 1.6 0 0 1 1.6 1.6V7h-4.6V5.6A1.6 1.6 0 0 1 17.5 4Z"/>',
+  log: '<rect x="3.5" y="13" width="4.6" height="8" rx="1.6"/><rect x="9.7" y="8.6" width="4.6" height="12.4" rx="1.6"/><rect x="15.9" y="4" width="4.6" height="17" rx="1.6"/><path class="hl" d="M5.1 13h1.4a1.6 1.6 0 0 1 1.6 1.6v.9H3.5v-.9A1.6 1.6 0 0 1 5.1 13ZM11.3 8.6h1.4a1.6 1.6 0 0 1 1.6 1.6v.9H9.7v-.9a1.6 1.6 0 0 1 1.6-1.6ZM17.5 4h1.4a1.6 1.6 0 0 1 1.6 1.6v.9h-4.6v-.9A1.6 1.6 0 0 1 17.5 4Z"/>',
   goal: '<rect x="4.6" y="2.6" width="2.2" height="18.8" rx="1.1"/><path d="M6.8 4h11.6l-2.8 4.3 2.8 4.3H6.8Z"/><path class="hl" d="M6.8 4h11.6l-1.3 2H6.8Z"/>',
 };
 const navOf = (t: TabId): NavId => (NAV.find((n) => n[2].includes(t)) || NAV[0])[0];
@@ -560,11 +560,13 @@ const navOf = (t: TabId): NavId => (NAV.find((n) => n[2].includes(t)) || NAV[0])
 const pageShown = (t: TabId): boolean =>
   (t !== 'note' || hasAI() || S.notes.length > 0 || tab === 'note') && (t !== 'plan' || hasAI() || !!S.plan || tab === 'plan');
 const navPages = (n: NavId): TabId[] => (NAV.find((x) => x[0] === n) || NAV[0])[2].filter(pageShown);
-/** the page last opened in each place, so 目標 → 教材 → (elsewhere) → 目標 returns to 教材 */
+/** the page last picked with the segment in each place, so 目標 → 教材 → (elsewhere) → 目標 returns to 教材
+    (automatic jumps, e.g. the roulette opening 教材, are not remembered) */
 const lastPage: Partial<Record<NavId, TabId>> = {};
 let navShown: NavId | '' = '';
 /** A tab in the bar: a running session wins (集中 opens the dice while the dice runs), then the page used last. */
 function goNav(n: NavId): void {
+  if (!NAV.some((x) => x[0] === n)) return;
   const pages = navPages(n),
     live: TabId | undefined = n === 'focus' ? (S.sess ? 'dice' : S.pm.run ? 'pomo' : undefined) : undefined,
     want = live || lastPage[n];
@@ -575,18 +577,40 @@ function navBar(): string {
     due = rvDue() > 0,
     pop = navShown !== '' && navShown !== cur; // the pill grows in only when the place changes, not on every render
   navShown = cur;
-  lastPage[cur] = tab;
   return NAV.map(([id, label]) => {
     const on = id === cur,
       dot = id === 'quiz' && due && !on;
-    return `<button class="${on ? 'on' : ''}${on && pop ? ' pop' : ''}"${on ? ' aria-current="page"' : ''}${dot ? ` aria-label="${label}（今日の復習あり）"` : ''} onclick="goNav('${id}')"><span class="ni" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${NAV_ICON[id]}</svg></span><span class="nl">${label}</span>${dot ? '<i class="nd"></i>' : ''}</button>`;
+    return `<button data-nav="${id}" class="${on ? 'on' : ''}${on && pop ? ' pop' : ''}"${on ? ' aria-current="page"' : ''}${dot ? ` aria-label="${label}（今日の復習あり）"` : ''} onclick="goNav('${id}')"><span class="ni" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${NAV_ICON[id]}</svg></span><span class="nl">${label}</span>${dot ? '<i class="nd" aria-hidden="true"></i>' : ''}</button>`;
   }).join('');
 }
-/** The page segment: shown only in a place that has more than one page. */
+/** The page segment: shown only in a place that has more than one page. In 集中 the timer's two modes are
+    pages of their own (ポモドーロ｜時間指定｜サイコロ), so there is one row of choices, not two. */
 function pageSeg(): string {
-  const pages = navPages(navOf(tab));
+  const n = navOf(tab),
+    pages = navPages(n);
   if (pages.length < 2) return '';
-  return `<div class="pgseg" role="group" aria-label="ページの切り替え">${pages.map((t) => `<button class="${t === tab ? 'on' : ''}"${t === tab ? ' aria-current="page"' : ''} onclick="go('${t}')">${PAGE_NAME[t]}</button>`).join('')}</div>`;
+  const items: [string, string, boolean][] =
+    n === 'focus'
+      ? [
+          ['p', 'ポモドーロ', tab === 'pomo' && S.pm.mode !== 'c'],
+          ['c', '時間指定', tab === 'pomo' && S.pm.mode === 'c'],
+          ['dice', 'サイコロ', tab === 'dice'],
+        ]
+      : pages.map((t): [string, string, boolean] => [t, PAGE_NAME[t], t === tab]);
+  return `<div class="pgseg" role="group" aria-label="ページの切り替え">${items.map(([k, label, on]) => `<button data-pg="${k}" class="${on ? 'on' : ''}"${on ? ' aria-current="true"' : ''} onclick="pgGo('${k}')">${label}</button>`).join('')}</div>`;
+}
+/** A page picked with the segment ('p' / 'c' = the timer's modes). Remembered for the next tap on the tab. */
+function pgGo(k: string): void {
+  if (k === 'p' || k === 'c') {
+    lastPage.focus = 'pomo';
+    if (tab === 'pomo' && (S.pm.mode === 'c') === (k === 'c')) return;
+    tab = 'pomo';
+    return pMode(k); // renders (or says to reset a running timer first)
+  }
+  const t = k as TabId;
+  if (!(t in PAGE_NAME)) return;
+  lastPage[navOf(t)] = t;
+  go(t);
 }
 const VIEWS: Record<TabId, () => string> = {
   home: () => vHome(), goal: () => vGoal(), pomo: () => vPomo(), mat: () => vMat(), plan: () => vPlan(),
@@ -594,8 +618,15 @@ const VIEWS: Record<TabId, () => string> = {
 };
 function render(): void {
   clearInterval(tm);
+  // [app] a re-render replaces the controls: keep keyboard / VoiceOver focus on the tab or segment that was pressed
+  const ae = document.activeElement as HTMLElement | null,
+    held = ae && ae.dataset ? ae.dataset.nav || ae.dataset.pg || '' : '';
   $('#nav').innerHTML = navBar();
-  $('#main').innerHTML = pageSeg() + VIEWS[tab]();
+  const v = VIEWS[tab](),
+    seg = pageSeg();
+  // the page segment sits under the title (iOS: title, then the control)
+  $('#main').innerHTML = seg && v.includes('</h1>') ? v.replace('</h1>', '</h1>' + seg) : seg + v;
+  if (held) (document.querySelector(`[data-nav="${held}"],[data-pg="${held}"]`) as HTMLElement | null)?.focus();
   if (tab === 'dice' && S.sess) tick();
   void keep((tab === 'dice' && !!S.sess) || (tab === 'pomo' && S.pm.run));
   // [app] full-screen focus: hide the tab bar while a focus session runs on its tab
@@ -1445,7 +1476,7 @@ function vPomo(): string {
   // [app] full-screen focus layout while a focus phase runs
   if (focusing() && !S.sess)
     return `<h1>集中</h1><div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${S.fr && S.fr.q ? '2分だけ' : ''}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div><div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">一時停止</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button></div></div>${vFocusBox()}`;
-  return `<h1>集中</h1><div class="seg"><button class="${c ? '' : 'on'}" onclick="pMode('p')">ポモドーロ</button><button class="${c ? 'on' : ''}" onclick="pMode('c')">時間を指定</button></div>
+  return `<h1>集中</h1>${S.sess ? `<div class="seg"><button class="${c ? '' : 'on'}" onclick="pMode('p')">ポモドーロ</button><button class="${c ? 'on' : ''}" onclick="pMode('c')">時間を指定</button></div>` : ''}
 <div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${c ? '' : '今日 ' + (p.pd[day()] || 0) + '回'}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div>${S.scOn && (p.ph === 'w' || c) ? `<div style="text-align:center;margin-top:10px"><a href="${scUrl(Math.ceil(p.left / 60))}" target="_blank" rel="noopener">時計アプリのタイマーを開始（${Math.ceil(p.left / 60)}分）</a></div>` : ''}
 <div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">${p.run ? '一時停止' : '開始'}</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button><button class="alt" onclick="pRes()">リセット</button></div><p class="mut" style="text-align:center">${isNative() ? '終了時刻をiPhoneの通知に予約するので、画面ロック中やアプリを閉じていても約30秒のアラーム音が鳴ります（30秒おきに3回。アプリを開くと止まります）。iPhoneが消音モードのときは振動のみです。' : 'ブラウザでは、このページを開いている間に音と通知でお知らせします。'}</p></div>
 ${!p.run && !p.act && (p.ph === 'w' || c) ? `<div class="card">${vPick()}</div>` : ''}
@@ -2346,6 +2377,12 @@ function launchPop(): void {
     store();
   }
   if (!S.ob) return openOnboard();
+  // [app] once, for people who knew the old tab bar: サイコロ・教材 moved into 集中・目標
+  if (!S.nv) {
+    S.nv = 1;
+    store();
+    toast('サイコロは「集中」、教材は「目標」の中に移りました');
+  }
   if (backCheck(prevOpen)) return;
   if (yearCheck()) return;
   if (examCheck()) return;
@@ -2530,12 +2567,12 @@ function hdSet(on: boolean): void {
 function nextGo(a: string): void {
   if (a === 'focus') return go(S.sess ? 'dice' : 'pomo');
   if (a === 'review') return go('quiz');
-  if (a === 'pomo') return go('pomo');
+  if (a === 'pomo') return go(S.sess ? 'dice' : 'pomo');
   if (a === 'todo') {
     // the todo becomes the intent of the next focus (filled into the 10-second ritual)
     const td = todayTodo();
     todoIntent = td ? { id: td.id, t: td.t.slice(0, 60) } : null;
-    return go('pomo');
+    return go(S.sess ? 'dice' : 'pomo');
   }
   if (a === 'one') return qk1();
   qk2();
@@ -2680,6 +2717,7 @@ function obNext(step: number): void {
 }
 function obDone(quiz: boolean): void {
   S.ob = true;
+  S.nv = 1; // [app] new users never saw the old tab bar
   save();
   closePop();
   if (quiz) qk1();
@@ -3596,7 +3634,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     qReveal, cardShow, cardRate, sxSave, impRun, impFile, impDel,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
-    goNav, hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, yrOpen, yrSel, yrMon, yrCardMake, nxDone, backGo, exFeel, exNext,
+    goNav, pgGo, hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, yrOpen, yrSel, yrMon, yrCardMake, nxDone, backGo, exFeel, exNext,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });

@@ -876,13 +876,55 @@ describe('Study Dice Tree engine', () => {
     navBtn('ホーム').click();
     navBtn('目標').click();
     expect(main().querySelector('h1')?.textContent).toBe('教材');
-    // 集中 holds the timer and the dice
+    // the segment sits under the title
+    expect(main().querySelector('h1 + .pgseg')).not.toBeNull();
+    // 集中: one row of choices (the timer's two modes and the dice), no second switch below
     navBtn('集中').click();
-    expect(seg().map((b) => b.textContent)).toEqual(['タイマー', 'サイコロ']);
+    expect(seg().map((b) => b.textContent)).toEqual(['ポモドーロ', '時間指定', 'サイコロ']);
+    expect(main().querySelector('.seg')).toBeNull();
     seg()[1].click();
+    expect(_state().pm.mode).toBe('c');
+    expect(seg()[1].getAttribute('aria-current')).toBe('true');
+    seg()[0].click();
+    expect(_state().pm.mode).toBe('p');
+    seg()[2].click();
     expect(main().querySelector('h1')?.textContent).toBe('サイコロで決める');
     expect(navBtn('集中').getAttribute('aria-current')).toBe('page');
     g().go('home');
+    navBtn('集中').click();
+    expect(main().querySelector('h1')?.textContent).toBe('サイコロで決める'); // the page picked last
+    seg()[0].click();
+    g().go('home');
+  });
+
+  it('does not remember pages opened automatically, and ignores unknown places', () => {
+    closeAnyPop();
+    g().go('home');
+    const navBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('#nav button')].find((b) => b.textContent === label)!;
+    navBtn('目標').click();
+    [...main().querySelectorAll<HTMLButtonElement>('.pgseg button')][0].click(); // back to 目標
+    (window as unknown as { tab: string }).tab = 'mat'; // e.g. the roulette opening 教材
+    g().render();
+    g().go('home');
+    navBtn('目標').click();
+    expect(main().querySelector('h1')?.textContent).toBe('目標');
+    g().goNav('nope');
+    expect(g().tab).toBe('goal');
+    g().go('home');
+  });
+
+  it('shows 計画 in the 目標 segment once there is a plan', () => {
+    closeAnyPop();
+    const st = _state(),
+      plan = st.plan;
+    try {
+      st.plan = { title: 'テスト', days: [] } as unknown as typeof st.plan;
+      g().goNav('goal');
+      expect([...main().querySelectorAll('.pgseg button')].map((b) => b.textContent)).toEqual(['目標', '教材', '計画']);
+    } finally {
+      st.plan = plan;
+      g().go('home');
+    }
   });
 
   it('opens the running dice session from the 集中 tab', () => {
@@ -891,11 +933,31 @@ describe('Study Dice Tree engine', () => {
     g().go('home');
     const st = _state(),
       sess = st.sess;
-    st.sess = { mode: 'time', target: 30, t: Date.now(), n: 0, lab: '' };
-    g().goNav('focus');
-    expect(g().tab).toBe('dice');
-    st.sess = sess;
-    g().go('home');
+    try {
+      st.sess = { mode: 'time', target: 30, t: Date.now(), n: 0, lab: '' };
+      g().goNav('focus');
+      expect(g().tab).toBe('dice');
+    } finally {
+      st.sess = sess;
+      g().go('home');
+    }
+  });
+
+  it('opens the running pomodoro from the 集中 tab even after the dice was picked', () => {
+    closeAnyPop();
+    const st = _state(),
+      run = st.pm.run;
+    try {
+      g().pgGo('dice');
+      g().go('home');
+      st.pm.run = true;
+      g().goNav('focus');
+      expect(g().tab).toBe('pomo');
+    } finally {
+      st.pm.run = run;
+      g().pgGo('p');
+      g().go('home');
+    }
   });
 
   it('shows a quiet dot on 問題 when reviews are due today, with a spoken label', () => {
@@ -909,6 +971,10 @@ describe('Study Dice Tree engine', () => {
     const quiz = [...document.querySelectorAll<HTMLButtonElement>('#nav button')].find((b) => b.textContent === '問題')!;
     expect(quiz.querySelector('.nd')).not.toBeNull();
     expect(quiz.getAttribute('aria-label')).toBe('問題（今日の復習あり）');
+    // not on the 問題 tab itself
+    g().go('quiz');
+    expect(document.querySelector('#nav button[aria-current] .nd')).toBeNull();
+    g().go('home');
     if (before) q[id] = before;
     else delete q[id];
     g().render();

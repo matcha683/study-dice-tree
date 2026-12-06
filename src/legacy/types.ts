@@ -299,6 +299,8 @@ export interface AppState {
   tdo?: string;
   /** [app] school year (April start) whose start was already greeted with last year's tree */
   yr?: number;
+  /** [app] 1 = told once that サイコロ・教材 moved into 集中・目標 (the five-tab bar) */
+  nv?: number;
   /** [app] 年度の木: days that earned a blossom (kept even after the logs roll over) */
   yfl?: string[];
   /** [app] 年度の木: Monday keys of weeks that earned fruit (kept even if the weekly goal changes) */
