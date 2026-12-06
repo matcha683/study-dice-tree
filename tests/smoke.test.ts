@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { dueCheck, exposeOn, mountEngine, restoreState, _state } from '../src/legacy/engine';
+import { dueCheck, exposeOn, mountEngine, onNotificationTap, restoreState, _state } from '../src/legacy/engine';
 import { makeBackup } from '../src/native/backup';
 import { addDays } from '../src/features/review';
 import { appDay } from '../src/features/day';
@@ -334,6 +334,40 @@ describe('Study Dice Tree engine', () => {
       Object.assign(pm, before);
       g().go('home');
     }
+  });
+
+  it('「集中タイムで始める」 opens the 10-second ritual at once, and a started focus ends with 「終了して記録」', () => {
+    closeAnyPop();
+    g().go('home');
+    const rtOff = _state().rtOff;
+    delete _state().rtOff;
+    try {
+      g().nextGo('pomo');
+      expect(g().tab).toBe('pomo');
+      expect(document.getElementById('rtIn')).not.toBeNull(); // the ritual, without pressing 開始
+      g().rtGo('pomo');
+      expect(_state().pm.run).toBe(true);
+      expect(main().textContent).toContain('終了して記録');
+      expect(main().textContent).not.toContain('スキップ');
+      // already running: the card only shows it again, no second ritual
+      g().nextGo('pomo');
+      expect(document.getElementById('rtIn')).toBeNull();
+    } finally {
+      g().pRes();
+      closeAnyPop();
+      _state().pm.ph = 'w';
+      if (rtOff) _state().rtOff = rtOff;
+      g().go('home');
+    }
+  });
+
+  it('a review notification opens the question tab, not 1問だけ', () => {
+    closeAnyPop();
+    g().go('home');
+    onNotificationTap('review');
+    expect(g().tab).toBe('quiz');
+    expect((window as unknown as { Z: { one?: boolean } }).Z.one).toBeFalsy();
+    g().go('home');
   });
 
   it('after a dice session the reflection sits on the home screen and ignores a background tap', () => {

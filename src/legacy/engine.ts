@@ -1477,12 +1477,14 @@ function vPomo(): string {
     c = p.mode === 'c',
     nm = c ? '勉強' : { w: '集中', b: '休憩', l: '長い休憩' }[p.ph];
   if (!p.run && !p.left) p.left = pLen() * 60;
+  // [app] the button records a started focus, so it says so; during a break (or before starting) it skips
+  const endLabel = c || (p.ph === 'w' && (p.run || p.act > 0)) ? '終了して記録' : 'スキップ';
   // [app] full-screen focus layout while a focus phase runs
   if (focusing() && !S.sess)
-    return `<h1>集中</h1><div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${S.fr && S.fr.q ? '2分だけ' : ''}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div><div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">一時停止</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button></div></div>${vFocusBox()}`;
+    return `<h1>集中</h1><div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${S.fr && S.fr.q ? '2分だけ' : ''}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div><div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">一時停止</button><button class="alt" onclick="pNext(false)">${endLabel}</button></div></div>${vFocusBox()}`;
   return `<h1>集中</h1>
 <div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${c ? '' : '今日 ' + (p.pd[day()] || 0) + '回'}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div>${S.scOn && (p.ph === 'w' || c) ? `<div style="text-align:center;margin-top:10px"><a href="${scUrl(Math.ceil(p.left / 60))}" target="_blank" rel="noopener">時計アプリのタイマーを開始（${Math.ceil(p.left / 60)}分）</a></div>` : ''}
-<div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">${p.run ? '一時停止' : '開始'}</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button><button class="alt" onclick="pRes()">リセット</button></div><p class="mut" style="text-align:center">${isNative() ? '終了時刻をiPhoneの通知に予約するので、画面ロック中やアプリを閉じていても約30秒のアラーム音が鳴ります（30秒おきに3回。アプリを開くと止まります）。iPhoneが消音モードのときは振動のみです。' : 'ブラウザでは、このページを開いている間に音と通知でお知らせします。'}</p></div>
+<div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">${p.run ? '一時停止' : '開始'}</button><button class="alt" onclick="pNext(false)">${endLabel}</button><button class="alt" onclick="pRes()">リセット</button></div><p class="mut" style="text-align:center">${isNative() ? '終了時刻をiPhoneの通知に予約するので、画面ロック中やアプリを閉じていても約30秒のアラーム音が鳴ります（30秒おきに3回。アプリを開くと止まります）。iPhoneが消音モードのときは振動のみです。' : 'ブラウザでは、このページを開いている間に音と通知でお知らせします。'}</p></div>
 ${!p.run && !p.act && (p.ph === 'w' || c) ? `<div class="card">${vPick()}</div>` : ''}
 ${vFocusSettings()}<div class="card"><h2>設定（分）</h2>${c ? `<label class="mut">勉強時間<input type="number" min="1" value="${esc(p.c)}" onchange="pSet('c',this.value)"></label>` : `<div class="row"><label class="mut" style="flex:1">集中<input type="number" min="1" value="${esc(p.w)}" onchange="pSet('w',this.value)"></label><label class="mut" style="flex:1">休憩<input type="number" min="1" value="${esc(p.b)}" onchange="pSet('b',this.value)"></label><label class="mut" style="flex:1">長い休憩<input type="number" min="1" value="${esc(p.l)}" onchange="pSet('l',this.value)"></label></div>`}<p class="mut">開始から実際に経過した時間を記録します。途中で終了した場合も、その時間が記録されます。</p></div>
 <details class="card"><summary><b>iOSの時計アプリと連動（ショートカット）</b></summary><label class="row" style="margin:10px 0"><input type="checkbox" ${S.scOn ? 'checked' : ''} onchange="S.scOn=this.checked;save()">開始時に時計アプリのタイマーも起動する</label><label class="mut">ショートカット名<input value="${esc(S.scName)}" onchange="S.scName=this.value;save()"></label><p class="mut">事前準備：ショートカットAppで新規ショートカットを作り、上の名前を付けます。「タイマーを開始」を追加し、時間を「ショートカットの入力」、単位を「分」にします。開始時には、分数をクリップボードにもコピーします。ショートカットの最初のブロックで「もし入力がない場合」を「クリップボードを取得」にしておくと、ショートカットを自分で実行したときも、その分数でタイマーが始まります。連動できるのは開始だけで、停止や一時停止は時計アプリ側でも操作が必要です。ショートカットが起動しないときは、「URLをコピー」でコピーし、Safariのアドレス欄に貼り付けて、ショートカット自体が動くか確認してください。</p><div class="row"><a href="${scUrl(1)}" target="_blank" rel="noopener">テスト（1分）：ここをタップ</a><button class="alt" onclick="copySc()">URLをコピー</button></div></details>`;
@@ -2477,14 +2479,14 @@ function onAppLink(l: AppLink): void {
   if (l === 'quiz') return qk1();
   quickPop();
 }
-function onNotificationTap(t: NotificationTap): void {
+export function onNotificationTap(t: NotificationTap): void {
   if (writingReflection()) return;
   if (t === 'away') {
     if (focusing()) backToFocus();
     return;
   }
   if (focusing()) return;
-  if (t === 'review') qk1();
+  if (t === 'review') go('quiz'); // [app] 「復習 n問」: the question tab serves today's reviews first
   else if (t === 'reminder') quickPop();
 }
 
@@ -2585,15 +2587,23 @@ function hdSet(on: boolean): void {
   save();
   render();
 }
+/** [app] 「集中タイムで始める」: open the timer and go straight to the 10-second ritual (no second 開始 tap).
+    A running or paused session, or a pending break, is only shown, never restarted. */
+function goStartPomo(): void {
+  if (S.sess) return go('dice');
+  go('pomo');
+  const p = S.pm;
+  if (!p.run && !p.act && !S.fr && (p.ph === 'w' || p.mode === 'c')) pTog();
+}
 function nextGo(a: string): void {
   if (a === 'focus') return go(S.sess ? 'dice' : 'pomo');
   if (a === 'review') return go('quiz');
-  if (a === 'pomo') return go(S.sess ? 'dice' : 'pomo');
+  if (a === 'pomo') return goStartPomo();
   if (a === 'todo') {
     // the todo becomes the intent of the next focus (filled into the 10-second ritual)
     const td = todayTodo();
     todoIntent = td ? { id: td.id, t: td.t.slice(0, 60) } : null;
-    return go(S.sess ? 'dice' : 'pomo');
+    return goStartPomo();
   }
   if (a === 'one') return qk1();
   qk2();
