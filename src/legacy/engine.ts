@@ -525,11 +525,6 @@ const cardTree = (l: number): string => treeSvg(l, { sky: S.sky === 'off' ? 'non
 
 let tab: TabId = 'home';
 let tm: ReturnType<typeof setInterval> | undefined;
-const TABS: [TabId, string, string][] = [
-  // [app] most used first: home, questions, focus (timer and dice), the record; then setup (materials, goals)
-  ['home', '', 'ホーム'], ['quiz', '', '問題'], ['pomo', '', '集中'], ['dice', '', 'サイコロ'], ['log', '', '記録'],
-  ['mat', '', '教材'], ['goal', '', '目標'], ['plan', '', '計画'], ['note', '', 'ノート'],
-];
 function go(t: TabId): void {
   if (tab === 'quiz' && t !== 'quiz' && Z.n > 0) {
     S.bonus = true;
@@ -544,14 +539,63 @@ function go(t: TabId): void {
   tab = t;
   render();
 }
+/* [app] the tab bar: five places that never change. Pages that belong together (集中・サイコロ, 記録・ノート,
+   目標・教材・計画) share one place and switch with the page segment at the top (pageSeg). */
+type NavId = 'home' | 'quiz' | 'focus' | 'log' | 'goal';
+const NAV: [NavId, string, TabId[]][] = [
+  ['home', 'ホーム', ['home']], ['quiz', '問題', ['quiz']], ['focus', '集中', ['pomo', 'dice']],
+  ['log', '記録', ['log', 'note']], ['goal', '目標', ['goal', 'mat', 'plan']],
+];
+const PAGE_NAME: Record<TabId, string> = { home: 'ホーム', quiz: '問題', pomo: 'タイマー', dice: 'サイコロ', log: '記録', note: 'ノート', goal: '目標', mat: '教材', plan: '計画' };
+/** Cut-paper icons (24px, no outlines): one shape, holes cut with evenodd, a light piece from the top left (.hl, active only). */
+const NAV_ICON: Record<NavId, string> = {
+  home: '<path fill-rule="evenodd" d="M3.5 11.2 12 4l8.5 7.2V19a1.8 1.8 0 0 1-1.8 1.8H5.3A1.8 1.8 0 0 1 3.5 19ZM10.2 20v-3.8a1.8 1.8 0 0 1 3.6 0V20Z"/><path class="hl" d="M3.5 11.2 12 4v3l-6.6 5.6Z"/>',
+  quiz: '<rect x="7.5" y="2.6" width="12.5" height="16" rx="2.5" opacity=".4" transform="rotate(9 13.75 10.6)"/><path fill-rule="evenodd" d="M6.5 5h8A2.5 2.5 0 0 1 17 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-8A2.5 2.5 0 0 1 4 18.5v-11A2.5 2.5 0 0 1 6.5 5ZM7.2 9.6h6.6v1.8H7.2ZM7.2 13.6h4.4v1.8H7.2Z"/><path class="hl" d="M6.5 5h8L4 8.2v-.7A2.5 2.5 0 0 1 6.5 5Z"/>',
+  focus: '<rect x="9.8" y="2.4" width="4.4" height="2.2" rx="1.1"/><path fill-rule="evenodd" d="M12 5.6a7.9 7.9 0 1 1 0 15.8 7.9 7.9 0 1 1 0-15.8ZM11.1 8.4h1.8v5.6h-1.8Z"/><path class="hl" d="M5.6 11.4a6.8 6.8 0 0 1 4-4.2l.5 1.3a5.4 5.4 0 0 0-3.2 3.3Z"/>',
+  log: '<rect x="3.5" y="13" width="4.6" height="8" rx="1.6"/><rect x="9.7" y="8.6" width="4.6" height="12.4" rx="1.6"/><rect x="15.9" y="4" width="4.6" height="17" rx="1.6"/><path class="hl" d="M17.5 4h1.4a1.6 1.6 0 0 1 1.6 1.6V7h-4.6V5.6A1.6 1.6 0 0 1 17.5 4Z"/>',
+  goal: '<rect x="4.6" y="2.6" width="2.2" height="18.8" rx="1.1"/><path d="M6.8 4h11.6l-2.8 4.3 2.8 4.3H6.8Z"/><path class="hl" d="M6.8 4h11.6l-1.3 2H6.8Z"/>',
+};
+const navOf = (t: TabId): NavId => (NAV.find((n) => n[2].includes(t)) || NAV[0])[0];
+/** 計画 and ノート only exist on claude.ai or once they hold something (never a dead end). */
+const pageShown = (t: TabId): boolean =>
+  (t !== 'note' || hasAI() || S.notes.length > 0 || tab === 'note') && (t !== 'plan' || hasAI() || !!S.plan || tab === 'plan');
+const navPages = (n: NavId): TabId[] => (NAV.find((x) => x[0] === n) || NAV[0])[2].filter(pageShown);
+/** the page last opened in each place, so 目標 → 教材 → (elsewhere) → 目標 returns to 教材 */
+const lastPage: Partial<Record<NavId, TabId>> = {};
+let navShown: NavId | '' = '';
+/** A tab in the bar: a running session wins (集中 opens the dice while the dice runs), then the page used last. */
+function goNav(n: NavId): void {
+  const pages = navPages(n),
+    live: TabId | undefined = n === 'focus' ? (S.sess ? 'dice' : S.pm.run ? 'pomo' : undefined) : undefined,
+    want = live || lastPage[n];
+  go(want && pages.includes(want) ? want : pages[0]);
+}
+function navBar(): string {
+  const cur = navOf(tab),
+    due = rvDue() > 0,
+    pop = navShown !== '' && navShown !== cur; // the pill grows in only when the place changes, not on every render
+  navShown = cur;
+  lastPage[cur] = tab;
+  return NAV.map(([id, label]) => {
+    const on = id === cur,
+      dot = id === 'quiz' && due && !on;
+    return `<button class="${on ? 'on' : ''}${on && pop ? ' pop' : ''}"${on ? ' aria-current="page"' : ''}${dot ? ` aria-label="${label}（今日の復習あり）"` : ''} onclick="goNav('${id}')"><span class="ni" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${NAV_ICON[id]}</svg></span><span class="nl">${label}</span>${dot ? '<i class="nd"></i>' : ''}</button>`;
+  }).join('');
+}
+/** The page segment: shown only in a place that has more than one page. */
+function pageSeg(): string {
+  const pages = navPages(navOf(tab));
+  if (pages.length < 2) return '';
+  return `<div class="pgseg" role="group" aria-label="ページの切り替え">${pages.map((t) => `<button class="${t === tab ? 'on' : ''}"${t === tab ? ' aria-current="page"' : ''} onclick="go('${t}')">${PAGE_NAME[t]}</button>`).join('')}</div>`;
+}
 const VIEWS: Record<TabId, () => string> = {
   home: () => vHome(), goal: () => vGoal(), pomo: () => vPomo(), mat: () => vMat(), plan: () => vPlan(),
   note: () => vNote(), quiz: () => vQuiz(), dice: () => vDice(), log: () => vLog(),
 };
 function render(): void {
   clearInterval(tm);
-  $('#nav').innerHTML = TABS.filter((t) => (t[0] !== 'note' || hasAI() || S.notes.length || tab === 'note') && (t[0] !== 'plan' || hasAI() || !!S.plan || tab === 'plan')).map((t) => `<button class="${tab === t[0] ? 'on' : ''}" onclick="go('${t[0]}')">${t[2]}</button>`).join('');
-  $('#main').innerHTML = VIEWS[tab]();
+  $('#nav').innerHTML = navBar();
+  $('#main').innerHTML = pageSeg() + VIEWS[tab]();
   if (tab === 'dice' && S.sess) tick();
   void keep((tab === 'dice' && !!S.sess) || (tab === 'pomo' && S.pm.run));
   // [app] full-screen focus: hide the tab bar while a focus session runs on its tab
@@ -3552,7 +3596,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     qReveal, cardShow, cardRate, sxSave, impRun, impFile, impDel,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
-    hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, yrOpen, yrSel, yrMon, yrCardMake, nxDone, backGo, exFeel, exNext,
+    goNav, hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, yrOpen, yrSel, yrMon, yrCardMake, nxDone, backGo, exFeel, exNext,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });

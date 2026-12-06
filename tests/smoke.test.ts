@@ -35,7 +35,7 @@ describe('Study Dice Tree engine', () => {
     expect(main().querySelector('svg.tree')).not.toBeNull();
     // ノート (photo grading) needs Claude, so it is hidden outside claude.ai while there are no notes.
     const tabs = [...document.querySelectorAll('#nav button')].map((b) => b.textContent);
-    expect(tabs).toHaveLength(7);
+    expect(tabs).toEqual(['ホーム', '問題', '集中', '記録', '目標']); // five places that never change
     expect(tabs).not.toContain('ノート');
     expect(tabs).not.toContain('計画'); // only on claude.ai (the calendar is under 目標)
     expect(main().querySelector('#hxTree svg')).not.toBeNull();
@@ -855,7 +855,63 @@ describe('Study Dice Tree engine', () => {
     closeAnyPop();
     g().go('home');
     const tabs = [...document.querySelectorAll('#nav button')].map((b) => b.textContent);
-    expect(tabs.slice(0, 5)).toEqual(['ホーム', '問題', '集中', 'サイコロ', '記録']);
+    expect(tabs.slice(0, 5)).toEqual(['ホーム', '問題', '集中', '記録', '目標']);
+  });
+
+  it('groups pages under five tabs: the active one is marked, pages switch with the segment at the top', () => {
+    closeAnyPop();
+    g().go('home');
+    const navBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('#nav button')].find((b) => b.textContent === label)!;
+    expect(navBtn('ホーム').getAttribute('aria-current')).toBe('page');
+    expect(main().querySelector('.pgseg')).toBeNull(); // home has one page
+    // 目標 holds 目標 and 教材 (計画 only on claude.ai or with a plan)
+    navBtn('目標').click();
+    expect(main().querySelector('h1')?.textContent).toBe('目標');
+    const seg = () => [...main().querySelectorAll<HTMLButtonElement>('.pgseg button')];
+    expect(seg().map((b) => b.textContent)).toEqual(['目標', '教材']);
+    seg()[1].click();
+    expect(main().querySelector('h1')?.textContent).toBe('教材');
+    expect(navBtn('目標').classList.contains('on')).toBe(true);
+    // leaving and coming back opens the page used last
+    navBtn('ホーム').click();
+    navBtn('目標').click();
+    expect(main().querySelector('h1')?.textContent).toBe('教材');
+    // 集中 holds the timer and the dice
+    navBtn('集中').click();
+    expect(seg().map((b) => b.textContent)).toEqual(['タイマー', 'サイコロ']);
+    seg()[1].click();
+    expect(main().querySelector('h1')?.textContent).toBe('サイコロで決める');
+    expect(navBtn('集中').getAttribute('aria-current')).toBe('page');
+    g().go('home');
+  });
+
+  it('opens the running dice session from the 集中 tab', () => {
+    closeAnyPop();
+    g().go('pomo');
+    g().go('home');
+    const st = _state(),
+      sess = st.sess;
+    st.sess = { mode: 'time', target: 30, t: Date.now(), n: 0, lab: '' };
+    g().goNav('focus');
+    expect(g().tab).toBe('dice');
+    st.sess = sess;
+    g().go('home');
+  });
+
+  it('shows a quiet dot on 問題 when reviews are due today, with a spoken label', () => {
+    closeAnyPop();
+    g().go('home');
+    const q = _state().q,
+      id = Object.keys(q)[0] || 'k1',
+      before = q[id];
+    q[id] = { ...(before || { w: 1, m: false }), due: '2000-01-01', n: 1 };
+    g().render();
+    const quiz = [...document.querySelectorAll<HTMLButtonElement>('#nav button')].find((b) => b.textContent === '問題')!;
+    expect(quiz.querySelector('.nd')).not.toBeNull();
+    expect(quiz.getAttribute('aria-label')).toBe('問題（今日の復習あり）');
+    if (before) q[id] = before;
+    else delete q[id];
+    g().render();
   });
 
   it('restores a backup only after cleaning it: unsafe ids, prototype keys and wrong types are dropped', () => {
