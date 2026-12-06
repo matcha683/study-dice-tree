@@ -247,9 +247,10 @@ describe('Study Dice Tree engine', () => {
     const pop = document.getElementById('pop') as HTMLElement;
     expect(pop.textContent).toContain('30秒ふり返り');
     expect(pop.textContent).toContain('インスタ見たい'); // あとで箱 is shown here
-    // the rating and 「次はここから」 sit in the 「もっと書く」 fold, and are still recorded from there
+    // 「次はここから」 is always visible; only the rating sits in the 「もっと書く」 fold
     expect(document.getElementById('fc4')?.closest('details')).not.toBeNull();
-    expect(document.getElementById('rfNx')?.closest('details')).not.toBeNull();
+    expect(document.getElementById('rfNx')).not.toBeNull();
+    expect(document.getElementById('rfNx')?.closest('details')).toBeNull();
     g().fcSet(4);
     (document.getElementById('rfRc') as HTMLTextAreaElement).value = '仕入は費用';
     (document.getElementById('rfNx') as HTMLInputElement).value = 'p.36の例題3から';
@@ -275,7 +276,16 @@ describe('Study Dice Tree engine', () => {
     g().rtGo('pomo'); // used up as this session's intention
     expect(_state().fr?.in).toBe('p.36の例題3から');
     expect(_state().nx).toBeUndefined();
-    g().pRes();
+    g().pRes(); // reset within 10 seconds: nothing recorded, so the note comes back
+    expect(_state().nx).toBe('p.36の例題3から');
+    // on a review day the note still shows under the review card
+    const q0 = _state().q;
+    _state().q = Object.fromEntries(Object.entries(q0).map(([k, v]) => [k, { ...v, due: '2000-01-01', n: 1 }]));
+    closeAnyPop();
+    g().go('home');
+    expect(main().textContent).toContain('そのあと：p.36の例題3から');
+    _state().q = q0;
+    delete _state().nx;
     closeAnyPop();
     g().go('log');
     expect(main().textContent).toContain('集中のふり返り');
@@ -290,9 +300,40 @@ describe('Study Dice Tree engine', () => {
     _state().sess!.t = Date.now() - 130_000;
     g().finish();
     expect(document.getElementById('pop')?.textContent).toContain('もう少し続ける');
+    expect(document.getElementById('rfNx')).not.toBeNull(); // 「次はここから」 here too
     g().refSave(10);
     expect(_state().sess?.target).toBe(10);
     g().abortSess();
+  });
+
+  it('「ここでおわる」 after 2分だけ keeps what was written as 「次はここから」', () => {
+    closeAnyPop();
+    g().go('home');
+    g().qk2();
+    _state().sess!.t = Date.now() - 130_000;
+    g().finish();
+    (document.getElementById('rfNx') as HTMLInputElement).value = '単語の続きから';
+    g().refSave(0);
+    expect(_state().nx).toBe('単語の続きから');
+    expect(document.getElementById('pop')).toBeNull();
+    delete _state().nx;
+  });
+
+  it('picking ポモドーロ on the dice page opens a paused timer as it is', () => {
+    closeAnyPop();
+    const pm = _state().pm,
+      before = { ...pm };
+    try {
+      g().pgGo('dice');
+      Object.assign(pm, { act: 1, run: false, mode: 'c' });
+      g().pgGo('p');
+      expect(g().tab).toBe('pomo');
+      expect(main().querySelector('h1')?.textContent).toBe('集中'); // the screen follows the tab
+      expect(pm.mode).toBe('c'); // a paused timer keeps its mode
+    } finally {
+      Object.assign(pm, before);
+      g().go('home');
+    }
   });
 
   it('after a dice session the reflection sits on the home screen and ignores a background tap', () => {

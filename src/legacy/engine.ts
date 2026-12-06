@@ -568,7 +568,7 @@ let navShown: NavId | '' = '';
 function goNav(n: NavId): void {
   if (!NAV.some((x) => x[0] === n)) return;
   const pages = navPages(n),
-    live: TabId | undefined = n === 'focus' ? (S.sess ? 'dice' : S.pm.run ? 'pomo' : undefined) : undefined,
+    live: TabId | undefined = n === 'focus' ? (S.sess ? 'dice' : S.pm.run || S.pm.act ? 'pomo' : undefined) : undefined, // a paused timer counts
     want = live || lastPage[n];
   go(want && pages.includes(want) ? want : pages[0]);
 }
@@ -602,10 +602,14 @@ function pageSeg(): string {
 /** A page picked with the segment ('p' / 'c' = the timer's modes). Remembered for the next tap on the tab. */
 function pgGo(k: string): void {
   if (k === 'p' || k === 'c') {
+    const same = (S.pm.mode === 'c') === (k === 'c');
     lastPage.focus = 'pomo';
-    if (tab === 'pomo' && (S.pm.mode === 'c') === (k === 'c')) return;
-    tab = 'pomo';
-    return pMode(k); // renders (or says to reset a running timer first)
+    // from another page: open the timer first (a running or paused timer keeps its mode)
+    if (tab !== 'pomo') {
+      go('pomo');
+      if (same || S.pm.run || S.pm.act) return;
+    } else if (same) return;
+    return pMode(k); // renders (or says to reset the timer first)
   }
   const t = k as TabId;
   if (!(t in PAGE_NAME)) return;
@@ -620,13 +624,13 @@ function render(): void {
   clearInterval(tm);
   // [app] a re-render replaces the controls: keep keyboard / VoiceOver focus on the tab or segment that was pressed
   const ae = document.activeElement as HTMLElement | null,
-    held = ae && ae.dataset ? ae.dataset.nav || ae.dataset.pg || '' : '';
+    held = ae && ae.dataset ? (ae.dataset.nav ? `[data-nav="${ae.dataset.nav}"]` : ae.dataset.pg ? `#main [data-pg="${ae.dataset.pg}"]` : '') : '';
   $('#nav').innerHTML = navBar();
   const v = VIEWS[tab](),
     seg = pageSeg();
   // the page segment sits under the title (iOS: title, then the control)
   $('#main').innerHTML = seg && v.includes('</h1>') ? v.replace('</h1>', '</h1>' + seg) : seg + v;
-  if (held) (document.querySelector(`[data-nav="${held}"],[data-pg="${held}"]`) as HTMLElement | null)?.focus();
+  if (held) (document.querySelector(held) as HTMLElement | null)?.focus();
   if (tab === 'dice' && S.sess) tick();
   void keep((tab === 'dice' && !!S.sess) || (tab === 'pomo' && S.pm.run));
   // [app] full-screen focus: hide the tab bar while a focus session runs on its tab
@@ -1476,7 +1480,7 @@ function vPomo(): string {
   // [app] full-screen focus layout while a focus phase runs
   if (focusing() && !S.sess)
     return `<h1>集中</h1><div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${S.fr && S.fr.q ? '2分だけ' : ''}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div><div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">一時停止</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button></div></div>${vFocusBox()}`;
-  return `<h1>集中</h1>${S.sess ? `<div class="seg"><button class="${c ? '' : 'on'}" onclick="pMode('p')">ポモドーロ</button><button class="${c ? 'on' : ''}" onclick="pMode('c')">時間を指定</button></div>` : ''}
+  return `<h1>集中</h1>
 <div class="card"><div class="row sp"><b>${nm}</b><span class="mut">${c ? '' : '今日 ' + (p.pd[day()] || 0) + '回'}</span></div><div class="timer" id="pt">--:--</div><div class="bar"><i id="pb" style="width:0%"></i></div>${S.scOn && (p.ph === 'w' || c) ? `<div style="text-align:center;margin-top:10px"><a href="${scUrl(Math.ceil(p.left / 60))}" target="_blank" rel="noopener">時計アプリのタイマーを開始（${Math.ceil(p.left / 60)}分）</a></div>` : ''}
 <div class="row" style="justify-content:center;margin-top:14px"><button onclick="pTog()">${p.run ? '一時停止' : '開始'}</button><button class="alt" onclick="pNext(false)">${c ? '終了して記録' : 'スキップ'}</button><button class="alt" onclick="pRes()">リセット</button></div><p class="mut" style="text-align:center">${isNative() ? '終了時刻をiPhoneの通知に予約するので、画面ロック中やアプリを閉じていても約30秒のアラーム音が鳴ります（30秒おきに3回。アプリを開くと止まります）。iPhoneが消音モードのときは振動のみです。' : 'ブラウザでは、このページを開いている間に音と通知でお知らせします。'}</p></div>
 ${!p.run && !p.act && (p.ph === 'w' || c) ? `<div class="card">${vPick()}</div>` : ''}
@@ -2021,16 +2025,26 @@ function openRitual(kind: 'pomo' | 'dice'): void {
 ${S.rtSeen ? '' : `<div class="mut" style="margin:12px 0 4px">できたらチェック（任意。この確認は初回だけです）</div>${RITUAL_CHECKS.map((t) => `<label class="row"><input type="checkbox">${t}</label>`).join('')}`}
 ${S.fsc ? `<label class="row" style="margin-top:6px"><input type="checkbox" id="rtFm" checked>iPhoneの集中モードもオンにする（ショートカット「${esc(S.fsc)}」）</label>` : ''}
 <label class="row mut" style="margin-top:6px"><input type="checkbox" id="rtOff">次からこの準備を省略する</label>
-<div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="rtGo('${kind}')">始める</button><button class="alt" onclick="closePop()">やめる</button></div>`);
+<div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="rtGo('${kind}')">始める</button><button class="alt" onclick="rtCancel()">やめる</button></div>`);
+}
+/** [app] closing the ritual: a todo picked on home must not become the intention of a later, unrelated session */
+function rtCancel(): void {
+  todoIntent = null;
+  closePop();
 }
 /** [app] a todo chosen on home becomes the next focus's intention (S.nx is only what the user wrote as 「次はここから」) */
 let todoIntent: { id: number; t: string } | null = null;
 const intentText = (): string => (todoIntent ? todoIntent.t : S.nx || '');
+/** 「次はここから」 taken by the running session: given back if the session is dropped without a record */
+let nxUsed = '';
 function useIntent(): void {
   if (todoIntent) {
     S.tdo = `${day()}|${todoIntent.id}`; // started today: the card moves on to the next todo
     todoIntent = null;
-  } else delete S.nx;
+  } else if (S.nx) {
+    nxUsed = S.nx;
+    delete S.nx;
+  }
 }
 function rtGo(kind: string): void {
   const now = Date.now();
@@ -2154,6 +2168,7 @@ interface SessionResult {
 function endFocus(sec: number): SessionResult {
   const fr = S.fr,
     L = S.logs[0];
+  nxUsed = ''; // recorded: the note was used
   S.fr = null;
   stopAmbient();
   void cancelAwayNotice();
@@ -2171,6 +2186,8 @@ function endFocus(sec: number): SessionResult {
   return { sec, lv: fr ? fr.lv : 0, bonus, quick: !!(fr && fr.q) };
 }
 function dropFocus(): void {
+  if (nxUsed && !S.nx) S.nx = nxUsed; // [app] not recorded: the note stays for next time
+  nxUsed = '';
   S.fr = null;
   stopAmbient();
   void cancelAwayNotice();
@@ -2214,7 +2231,7 @@ function showReflection(r: SessionResult | null, note = '', fromPomo = false): v
   if (r && r.quick && r.sec < 300) {
     // [app] a 2-minute start gets a light 「続ける？」 instead of the 30-second reflection
     return popBox(
-      `<div class="mut">おつかれさまでした</div><div class="big" style="margin:4px 0">${fmtSec(r.sec)} できました</div><p class="mut">始められたことが一番大事です。ここで終わっても大丈夫です。</p><div class="row" style="margin-top:12px;gap:8px"><button style="flex:1" onclick="refSave(10)">もう少し続ける（10分）</button><button style="flex:1" onclick="refSkip()">ここでおわる</button></div>`,
+      `<div class="mut">おつかれさまでした</div><div class="big" style="margin:4px 0">${fmtSec(r.sec)} できました</div><p class="mut">始められたことが一番大事です。ここで終わっても大丈夫です。</p>${nxField()}<div class="row" style="margin-top:12px;gap:8px"><button style="flex:1" onclick="refSave(10)">もう少し続ける（10分）</button><button style="flex:1" onclick="refSave(0)">ここでおわる</button></div>`,
       true,
     );
   }
@@ -2229,10 +2246,14 @@ function showReflection(r: SessionResult | null, note = '', fromPomo = false): v
   popBox(`<div class="mut">おつかれさまでした</div><div class="big" style="margin:4px 0">${fmtSec(r.sec)} 集中しました</div>
 <div class="mut">${r.lv ? `アプリを離れた回数：${r.lv}回` : 'アプリを離れずに集中できました'}${r.bonus ? `<br><b style="color:var(--ac)">葉が1枚増えました（経験値+${r.bonus}）</b>` : ''}</div>
 <div style="margin-top:12px"><b>30秒ふり返り</b><span class="mut">（教材を見ずに）</span></div><textarea id="rfRc" rows="3" maxlength="300" placeholder="今覚えたことを、思い出して1〜3つ書く"></textarea>
-<details style="margin-top:8px"${S.nx ? ' open' : ''}><summary class="mut">もっと書く（任意：集中できた度合い・次はここから）</summary><div class="mut" style="margin-top:8px">集中できた度合い</div><div class="num">${[1, 2, 3, 4, 5].map((k) => `<button id="fc${k}" onclick="fcSet(${k})">${k}</button>`).join('')}</div>
-<div class="mut" style="margin-top:8px">次はここから（次に始めるときの最初の一手）</div><input id="rfNx" maxlength="60" value="${esc(S.nx || '')}" placeholder="例：p.36の例題3から／仕訳の問題の続き"></details>
+${nxField()}
+<details style="margin-top:8px"><summary class="mut">もっと書く（任意：集中できた度合い）</summary><div class="num" style="margin-top:8px">${[1, 2, 3, 4, 5].map((k) => `<button id="fc${k}" onclick="fcSet(${k})">${k}</button>`).join('')}</div></details>
 ${(S.box || []).length ? `<div style="margin-top:10px"><b>あとで箱</b><div id="rfBox">${boxList()}</div></div>` : ''}
 <div class="row" style="margin-top:14px"><button class="squish" style="border-radius:12px" onclick="refSave(0)">記録する</button>${r.quick ? '<button class="alt" onclick="refSave(10)">もう少し続ける（10分）</button>' : ''}<button class="alt" onclick="refSkip()">スキップ</button></div>`, true);
+}
+/** [app] 「次はここから」: always shown after a session (the reflection and 「続ける？」), so the next start has a first step. */
+function nxField(): string {
+  return `<div class="mut" style="margin-top:10px">次はここから（次に始めるときの最初の一手・任意）</div><input id="rfNx" maxlength="60" value="${esc(S.nx || '')}" placeholder="例：p.36の例題3から／仕訳の問題の続き">`;
 }
 function fcSet(k: number): void {
   refFc = k;
@@ -2377,16 +2398,16 @@ function launchPop(): void {
     store();
   }
   if (!S.ob) return openOnboard();
-  // [app] once, for people who knew the old tab bar: サイコロ・教材 moved into 集中・目標
-  if (!S.nv) {
+  if (backCheck(prevOpen)) return;
+  if (yearCheck()) return;
+  if (examCheck()) return;
+  if (wrapCheck()) return;
+  // [app] once, for people who knew the old tab bar (only when no pop covers the toast)
+  if (!S.nv && !document.getElementById('pop')) {
     S.nv = 1;
     store();
     toast('サイコロは「集中」、教材は「目標」の中に移りました');
   }
-  if (backCheck(prevOpen)) return;
-  if (yearCheck()) return;
-  if (examCheck()) return;
-  wrapCheck();
   // today's material is asked inside the 「次にやること」 card (no extra pop)
 }
 function wrapShow(): void {
@@ -2505,7 +2526,7 @@ function nextStep(): NextStep {
   const n = rvDue(),
     min = Math.round(S.dm[day()] || 0),
     m = S.mat.find((x) => x.id === S.sel.m);
-  if (n) return { kicker: '次にやること', title: `復習 ${n}問`, sub: '忘れかけた今が、思い出しどきです。', btn: '復習を始める', act: 'review', lv: 'main' };
+  if (n) return { kicker: '次にやること', title: `復習 ${n}問`, sub: `忘れかけた今が、思い出しどきです。${S.nx ? `<br>そのあと：${esc(S.nx)}` : ''}`, btn: '復習を始める', act: 'review', lv: 'main' };
   if (S.nx) return { kicker: '次はここから（前回の自分が決めたこと）', title: S.nx, sub: '始めると、これが今回の「やること」になります。', btn: '集中タイムで始める', act: 'pomo', lv: 'main' };
   const td = todayTodo();
   if (td && !enoughToday(min)) return { kicker: '今日やること（目標タブ）', title: td.t, sub: '集中タイムで始めると、これが今回の「やること」になります。', btn: '集中タイムで始める', act: 'todo', lv: 'main' };
@@ -3634,7 +3655,7 @@ export function exposeOn(w: Record<string, unknown>): void {
     qReveal, cardShow, cardRate, sxSave, impRun, impFile, impDel,
     rtGo, lvUndo, boxAdd, boxDel, fcSet, refSave, refSkip, qk2, qk1, oneStop, quickPop, remTpl, remTplSet, cfSet, pbGuide,
     ambSet, wdSet, wrapShow, cardMake, cdSt,
-    goNav, pgGo, hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, yrOpen, yrSel, yrMon, yrCardMake, nxDone, backGo, exFeel, exNext,
+    goNav, pgGo, rtCancel, hOpen, obNext, obCat, obDone, nextGo, hdSet, todoMove, yrOpen, yrSel, yrMon, yrCardMake, nxDone, backGo, exFeel, exNext,
   });
   // Mutable state objects are read (and `tab` assigned) from inline handlers.
   Object.defineProperty(w, 'S', { configurable: true, get: () => S });
