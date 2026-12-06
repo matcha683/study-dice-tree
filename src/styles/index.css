@@ -137,6 +137,14 @@ nav button { flex: 1 1 0; min-width: 0; padding: 13px 2px; font-size: 12px; whit
 @keyframes mk-bf { 0%, 100% { transform: none; } 25% { transform: translate(4px, -4px); } 50% { transform: translate(0, -6px); } 75% { transform: translate(-4px, -2px); } }
 #hxTree .mk-wing { animation: mk-wing 3s linear infinite; }
 @keyframes mk-wing { 0%, 10%, 20%, 30%, 40%, 100% { transform: none; } 5%, 15%, 25%, 35% { transform: scaleX(0.35); } }
+/* a bird flicks its tail now and then; the rabbit's front ear twitches */
+#hxTree .mk-tail { animation: mk-tail 9s ease-in-out infinite; }
+#hxTree .mk-bd2 .mk-tail { animation-delay: -4s; }
+@keyframes mk-tail { 0%, 90%, 100% { transform: none; } 92%, 96% { transform: rotate(12deg); } 94%, 98% { transform: rotate(-6deg); } }
+#hxTree .mk-ear { animation: mk-ear 7s ease-in-out infinite; }
+@keyframes mk-ear { 0%, 92%, 100% { transform: none; } 95% { transform: rotate(12deg); } }
+/* asleep at night: the animals keep still */
+#hxTree .mk-sleep, #hxTree .mk-sleep .mk { animation: none; }
 /* the rabbit twitches, and hops once in a while */
 #hxTree .mk-rb { animation: mk-rb 26s ease-in-out infinite; }
 @keyframes mk-rb { 0%, 48%, 54%, 100% { transform: none; } 51% { transform: translateY(-5px); } }

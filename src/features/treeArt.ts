@@ -342,14 +342,56 @@ function spots(st: Stage, draw: (x: number, y: number, r: number) => string): st
 }
 const blossom = (x: number, y: number, k: number): string => `<circle cx="${f(x)}" cy="${f(y)}" r="${f(2.8 * k)}" fill="${BLOSSOM}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(1.1 * k)}" fill="#fff4c4"/>`;
 
-const bird = (x: number, y: number, c: string, flip = false): string =>
-  `<g transform="translate(${x} ${y})${flip ? ' scale(-1 1)' : ''}"><ellipse cx="0" cy="0" rx="5" ry="3.8" fill="${c}"/><circle cx="4" cy="-3" r="2.8" fill="${c}"/><circle cx="4.8" cy="-3.5" r=".7" fill="#22302a"/><path d="M6.6 -3 l2.6 .7 l-2.6 .7 Z" fill="#e7b65a"/></g>`;
-
 /** A moving part: the CSS animation goes on this inner group (never on one with a transform attribute). */
 const moving = (cls: string, ox: number, oy: number, inner: string, delay = 0): string =>
   `<g class="mk ${cls}" style="transform-origin:${f(ox)}px ${f(oy)}px${delay ? `;animation-delay:${delay}s` : ''}">${inner}</g>`;
 /** Scale a mark around its anchor (marks are small at phone size). */
 const sized = (x: number, y: number, k: number, inner: string): string => `<g transform="translate(${f(x)} ${f(y)}) scale(${k}) translate(${f(-x)} ${f(-y)})">${inner}</g>`;
+
+/**
+ * Props are drawn like the tree: light from the top left, a blue-violet shade and a warm highlight on the
+ * largest shape only, no outlines (only ropes and stems are lines), a small contact shadow on the ground,
+ * dot eyes. At most about ten shapes each, and never brighter than the crown's light side.
+ */
+const shadeOf = (c: string): string => mix(c, '#3d4a6b', 0.28);
+const lightOf = (c: string): string => mix(c, '#fff6dc', 0.4);
+const contact = (x: number, y: number, rx: number, night: boolean): string =>
+  `<ellipse cx="${f(x + 1)}" cy="${f(y)}" rx="${rx}" ry="1.1" fill="#2a3a2e" opacity="${night ? 0.22 : 0.14}"/>`;
+/** An eye: a dot by day, a short closed line at night (asleep). */
+const eye = (x: number, y: number, r: number, night: boolean): string =>
+  night ? `<path d="M${f(x - r)} ${f(y)} h${f(r * 2)}" stroke="#2b2f3a" stroke-width=".6" stroke-linecap="round"/>` : `<circle cx="${x}" cy="${y}" r="${r}" fill="#2b2f3a"/>`;
+
+/** A small round bird, standing at (x, y), facing right (flip: left). Head and body are one egg shape. */
+function bird(x: number, y: number, base: string, belly: string, night: boolean, flip = false, crest = false): string {
+  const sh = shadeOf(base);
+  return `<g transform="translate(${x} ${y})${flip ? ' scale(-1 1)' : ''}">${moving('mk-tail', -4.2, -5, `<path d="M-4.2 -5 L-8.6 -7.4 L-7.4 -3.6 Z" fill="${sh}"/>`)}<ellipse cx="0" cy="-4.6" rx="${crest ? 4.8 : 5.2}" ry="4.6" fill="${base}"/>${
+    crest ? `<path d="M-.4 -9 Q.4 -11.6 2 -10.6 Q.8 -10 .8 -9 Z" fill="${sh}"/>` : `<ellipse cx="-1.6" cy="-7" rx="2.6" ry="1.5" fill="${lightOf(base)}" transform="rotate(-15 -1.6 -7)"/>`
+  }<ellipse cx="1.8" cy="-2.8" rx="3" ry="2.2" fill="${belly}"/><path d="M-3.2 -5.6 Q.8 -6.8 2.2 -4 Q-1 -3.4 -3.2 -5.6 Z" fill="${sh}"/>${eye(2.8, -6, 1, night)}<circle cx="3.8" cy="-4.4" r="1" fill="#f2a7a0" opacity=".7"/><path d="M5 -5.8 l2 .7 l-2 .7 Z" fill="#e7b65a"/></g>`;
+}
+
+/** A white rabbit sitting at (x, y), facing left (toward the tree; drawn facing right, then mirrored, so its highlight sits at +x). Its front ear twitches now and then. */
+function rabbit(x: number, y: number, night: boolean): string {
+  const base = '#f2ede5',
+    sh = '#ddd5ca';
+  return `<g transform="translate(${x} ${y}) scale(-1 1)"><circle cx="-5.6" cy="-3.4" r="1.7" fill="#fffdf9"/><ellipse cx="0" cy="-4.2" rx="5.2" ry="4.2" fill="${base}"/><ellipse cx="1.2" cy="-1.6" rx="4.4" ry="1.6" fill="${sh}"/><ellipse cx="1.6" cy="-6.6" rx="2.4" ry="1.3" fill="#fffdf9"/><ellipse cx="2.4" cy="-14.4" rx="1.4" ry="4.2" fill="${sh}" transform="rotate(-12 2.4 -14.4)"/>${moving(
+    'mk-ear',
+    4.6,
+    -11.2,
+    `<ellipse cx="5.2" cy="-14.2" rx="1.5" ry="4.2" fill="${base}" transform="rotate(10 5.2 -14.2)"/><ellipse cx="5.2" cy="-14" rx=".65" ry="2.7" fill="#f6c9cf" transform="rotate(10 5.2 -14)"/>`,
+  )}<circle cx="3.6" cy="-8.4" r="4.4" fill="${base}"/>${eye(5.5, -8.9, 0.9, night)}<circle cx="6.5" cy="-7.2" r="1.05" fill="#f4b6c8" opacity=".9"/></g>`;
+}
+
+/** A pink butterfly; bigger upper wings, darker lower ones. */
+const butterfly = (x: number, y: number): string =>
+  `<g transform="translate(${x} ${y}) scale(1.8)"><g class="mk-wing" style="transform-origin:0px 0px"><ellipse cx="-2.2" cy="1.8" rx="2.2" ry="1.8" fill="#e48aa6"/><ellipse cx="2.2" cy="1.8" rx="2.2" ry="1.8" fill="#e48aa6"/><ellipse cx="-3" cy="-1.4" rx="3.6" ry="2.8" fill="#f4b6c8" transform="rotate(-20 -3 -1.4)"/><ellipse cx="3" cy="-1.4" rx="3.6" ry="2.8" fill="#f4b6c8" transform="rotate(20 3 -1.4)"/><ellipse cx="-3.8" cy="-2.2" rx="1.6" ry="1" fill="#fbd6e0" transform="rotate(-20 -3.8 -2.2)"/><ellipse cx="2.4" cy="-2.2" rx="1.4" ry=".9" fill="#fbd6e0" transform="rotate(20 2.4 -2.2)"/></g><rect x="-.45" y="-3" width=".9" height="6.4" rx=".45" fill="#6a4f3c"/><path d="M-.3 -3 Q-1.4 -5 -2.2 -5.4 M.3 -3 Q1.4 -5 2.2 -5.4" stroke="#5b4636" stroke-width=".4" fill="none" stroke-linecap="round"/></g>`;
+
+/** One flower (or a bud) on a stem rising from (x, y). */
+const flower = (x: number, y: number, c: string, bud: boolean): string =>
+  `<path d="M${x} ${y} Q${x - 0.5} ${y - 4} ${x} ${y - 8}" stroke="#4f8a5a" stroke-width="1.4" fill="none" stroke-linecap="round"/>${
+    bud
+      ? `<ellipse cx="${x}" cy="${y - 8.6}" rx="1.6" ry="2.4" fill="${c}"/><ellipse cx="${x + 0.5}" cy="${y - 7.8}" rx="1.1" ry="1.4" fill="${shadeOf(c)}"/>`
+      : `<circle cx="${x + 0.5}" cy="${y - 7.5}" r="3.6" fill="${shadeOf(c)}"/><circle cx="${x}" cy="${y - 8}" r="3.4" fill="${c}"/><circle cx="${x - 0.6}" cy="${y - 8.6}" r="1.2" fill="#fff4c4"/>`
+  }`;
 
 /**
  * Marks gathered from Lv.18, one more every 10 levels; they stay (the scene fills up like a garden).
@@ -360,25 +402,47 @@ function marks(m: number, st: Stage, night: boolean, farColor: string): string {
   const [, cy] = crownCenter(st),
     under = cy + st.ry * 0.62; // just inside the crown's lower edge (ropes start hidden in the leaves)
   const out: string[] = [];
+  // at night every mark but the lantern takes on the night's color, so the lantern stays the brightest thing
+  const dim = (svg: string): string => svg.replace(/(fill|stroke)="(#[0-9a-f]{6})"/g, (_, a: string, c: string) => `${a}="${mix(c, '#24304a', 0.3)}"`);
   const add = (i: number, svg: string): void => {
-    if (m >= i) out.push(`<g data-mk="${i}">${svg}</g>`);
+    if (m >= i) out.push(`<g data-mk="${i}">${night && i !== 7 ? dim(svg) : svg}</g>`);
   };
-  // 4: a young tree far away on the hill (behind everything else)
-  add(4, moving('mk-tr', 176, 146, sized(176, 146, 0.8, `<rect x="174.5" y="132" width="3" height="14" rx="1" fill="${mix(TRUNK, farColor, 0.4)}"/><circle cx="176" cy="128" r="8" fill="${mix('#5fa874', farColor, 0.4)}"/><circle cx="173.5" cy="125.5" r="4" fill="${mix('#9fcf9f', farColor, 0.4)}"/>`)));
-  // 5: a swing hanging from the left branch
-  add(5, moving('mk-sw', 73, under, `<path d="M66 ${f(under)} V140 M80 ${f(under)} V140" stroke="#6a4f3c" stroke-width="1.2"/><rect x="62" y="139" width="22" height="4" rx="2" fill="${TRUNK}"/>`));
-  // 7: a lantern hanging from the right branch, lit at night
-  add(7, moving('mk-lt', 134, under, `<path d="M134 ${f(under)} V122" stroke="#5b4636" stroke-width="1"/>${night ? '<circle class="mk-glow" cx="134" cy="128" r="11" fill="#ffe7a3" opacity=".25"/>' : ''}<rect x="129.5" y="121" width="9" height="2.4" rx="1" fill="#5b4636"/><rect x="130.5" y="123" width="7" height="9" rx="2.5" fill="${night ? '#ffe7a3' : '#f2cf72'}"/><rect x="130" y="131.6" width="8" height="1.8" rx=".9" fill="#5b4636"/>`));
+  const far = (c: string): string => mix(c, farColor, 0.4);
+  // 4: a young tree far away on the hill (behind everything else): little contrast, no shadow
+  add(4, moving('mk-tr', 176, 146, sized(176, 146, 0.8, `<rect x="174.8" y="134" width="2.4" height="12" rx="1" fill="${far(TRUNK)}"/><circle cx="177" cy="131" r="7.6" fill="${far('#3f7f5a')}"/><circle cx="181" cy="134" r="5" fill="${far('#3f7f5a')}"/><circle cx="176" cy="130" r="7.2" fill="${far('#5fa874')}"/><circle cx="173.5" cy="127.5" r="3" fill="${far('#9fcf9f')}"/>`)));
+  // 5: a swing hanging from the left branch; its shadow stays on the ground
+  add(5, `<ellipse cx="74" cy="156" rx="8" ry="1" fill="#2a3a2e" opacity="${night ? 0.22 : 0.12}"/>` + moving('mk-sw', 73, under, `<path d="M66 ${f(under)} V139 M80 ${f(under)} V139" stroke="#6a4f3c" stroke-width="1" stroke-linecap="round"/><rect x="62" y="138.8" width="22" height="2.4" rx="1" fill="#b08560"/><rect x="62" y="141" width="22" height="2.4" rx="1" fill="#8a6347"/><circle cx="66" cy="139.6" r="1" fill="#5b4636"/><circle cx="80" cy="139.6" r="1" fill="#5b4636"/>`));
+  // 7: a lantern hanging from the right branch; at night it glows and lights a little pool on the ground
+  add(
+    7,
+    (night ? '<ellipse cx="136" cy="156" rx="10" ry="1.5" fill="#ffe7a3" opacity=".12"/>' : '') +
+      moving(
+        'mk-lt',
+        134,
+        under,
+        `<path d="M134 ${f(under)} V121" stroke="#5b4636" stroke-width="1" stroke-linecap="round"/>${night ? '<g class="mk-glow" opacity=".25"><circle cx="134" cy="128" r="14" fill="#ffd77a" opacity=".4"/><circle cx="134" cy="128" r="8" fill="#ffd77a" opacity=".6"/></g>' : ''}<path d="M129.5 121 H138.5 L137.5 123.4 H130.5 Z" fill="#5b4636"/><rect x="130.5" y="123.4" width="7" height="9" rx="2.5" fill="${night ? '#ffe7a3' : '#f2cf72'}"/><rect x="135.2" y="124.4" width="2.3" height="7" rx="1" fill="${night ? '#f2c869' : '#d9a94e'}"/><rect x="131.4" y="125" width="1.2" height="6" rx=".6" fill="#fff4c4"/><rect x="130" y="132.2" width="8" height="1.8" rx=".9" fill="#5b4636"/>`,
+      ),
+  );
   // 3: a butterfly in the left gap (asleep at night)
-  if (!night)
-    add(3, moving('mk-bf', 24, 96, `<g transform="translate(24 96) scale(1.4)"><g class="mk-wing" style="transform-origin:0px 0px"><ellipse cx="-3.4" cy="0" rx="3.8" ry="2.6" fill="#f4b6c8" transform="rotate(-20 -3.4 0)"/><ellipse cx="3.4" cy="0" rx="3.8" ry="2.6" fill="#f4b6c8" transform="rotate(20 3.4 0)"/></g><rect x="-.6" y="-3" width="1.2" height="6" rx=".6" fill="#5b4636"/></g>`));
-  // 1: flowers on the near ground, left; each stem sways on its own
-  add(1, sized(36, 184, 1.6, [[30, 185], [36, 183], [42, 186]].map(([x, y], i) => moving('mk-fl', x, y, `<path d="M${x} ${y} v-7" stroke="#5d9b62" stroke-width="1.6"/><circle cx="${x}" cy="${y - 8}" r="3.4" fill="${['#f4b6c8', '#f2cf72', '#f4b6c8'][i]}"/><circle cx="${x}" cy="${y - 8}" r="1.1" fill="#fff4c4"/>`, -1.8 * i)).join('')));
-  // 6: a rabbit on the near ground, right of the trunk
-  add(6, moving('mk-rb', 124, 170, sized(124, 170, 1.25, `<g transform="translate(124 170)"><ellipse cx="0" cy="-3" rx="6" ry="4.2" fill="#f5f1ea"/><circle cx="4.6" cy="-6" r="3" fill="#f5f1ea"/><ellipse cx="3.8" cy="-10" rx="1.1" ry="3" fill="#f5f1ea"/><ellipse cx="5.8" cy="-9.8" rx="1.1" ry="2.8" fill="#f5f1ea"/><circle cx="5.6" cy="-6.2" r=".6" fill="#22302a"/></g>`)));
-  // 2 and 8: a bird on the right, later joined by a second one facing it
-  add(2, moving('mk-bd', 150, 156, sized(150, 156, 1.2, bird(150, 156, '#8197b5'))));
-  add(8, moving('mk-bd mk-bd2', 170, 157, sized(170, 157, 1.2, bird(170, 157, '#d6a47e', true))));
+  if (!night) add(3, moving('mk-bf', 24, 92, butterfly(24, 92)));
+  // 1: flowers on the near ground, left: two open, one bud, a tuft of leaves at their feet
+  add(
+    1,
+    sized(
+      36,
+      184,
+      1.4,
+      `<path d="M33 186 Q29.6 181 26.6 182.4 Q29.6 186.4 33 186 Z M39 186 Q42.4 180.4 46 181.6 Q43 186.4 39 186 Z" fill="#5d9b62"/>` +
+        [[30, 185, '#f4b6c8', false], [36, 183, '#f2cf72', false], [42, 186, '#f4b6c8', true]].map(([x, y, c, b], i) => moving('mk-fl', x as number, y as number, flower(x as number, y as number, c as string, b as boolean), -1.8 * i)).join(''),
+    ),
+  );
+  // 6: a rabbit on the near ground, right of the trunk, facing the tree
+  // shadows stay on the ground while the animals move; at night they sleep (no motion)
+  const zz = (cls: string): string => (night ? 'mk-sleep' : cls);
+  add(6, sized(124, 170, 1.25, contact(123, 170, 6.5, night)) + moving(zz('mk-rb'), 124, 170, sized(124, 170, 1.25, rabbit(124, 170, night))));
+  // 2 and 8: a blue bird, later joined by an orange one; they face each other
+  add(2, sized(150, 160, 1.2, contact(150, 160, 5, night)) + moving(zz('mk-bd'), 150, 160, sized(150, 160, 1.2, bird(150, 160, '#8fa6c8', '#e6edf5', night))));
+  add(8, sized(170, 164, 1.1, contact(170, 164, 5, night)) + moving(zz('mk-bd mk-bd2'), 170, 164, sized(170, 164, 1.1, bird(170, 164, '#e3a77a', '#fbe6d0', night, true, true))));
   return out.join('');
 }
 

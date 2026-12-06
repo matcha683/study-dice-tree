@@ -349,9 +349,26 @@ describe('tree art', () => {
   });
 
   it('stays calm: few shapes, at most three blossoms or fruit', () => {
-    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter', leaves: 99 }))).toBeLessThan(130);
+    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter', leaves: 99 }))).toBeLessThan(170);
     expect((treeSvg(7, { fruit: true }).match(/class="fruit"/g) || []).length).toBe(3);
     expect(treeSvg(7, { fruit: true })).not.toContain('#f4b6c8'); // blossoms turn into fruit, not both
+  });
+
+  it('draws each mark with few shapes; the animals have shadows on the ground and sleep at night', () => {
+    const day = treeSvg(97, { sky: 'day' }),
+      night = treeSvg(97, { sky: 'night' });
+    const parts = day.split('<g data-mk=').slice(1);
+    expect(parts).toHaveLength(8);
+    for (const p of parts) expect((p.match(/<(circle|ellipse|path|rect)/g) || []).length).toBeLessThanOrEqual(12);
+    expect(day).toContain('mk-tail');
+    expect(day).toContain('mk-ear');
+    // a contact shadow sits outside the moving group, so it stays put when the bird flies up
+    expect(day).toMatch(/opacity="0\.14"\/><\/g><g class="mk mk-bd"/);
+    // night: closed eyes, and the animals keep still
+    expect(night).toContain('mk-sleep');
+    expect(night).not.toMatch(/class="mk mk-(bd|rb)/);
+    expect(night).not.toContain('fill="#2b2f3a"');
+    expect(day).toContain('fill="#2b2f3a"');
   });
 
   it('shows collected leaves on the crown, capped so it stays calm', () => {
