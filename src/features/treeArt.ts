@@ -21,7 +21,12 @@ export interface TreeOptions {
   season?: Season;
   /** dark color scheme: a darker sky and ground */
   dark?: boolean;
+  /** leaves collected by focusing without leaving the app: shown as small yellow leaves (up to LEAF_MAX) */
+  leaves?: number;
 }
+
+/** At most this many collected leaves are drawn, so the crown never gets busy. */
+export const LEAF_MAX = 12;
 
 /** Sky for a clock hour (the real time, not the app's 4:00 day boundary). */
 export function skyAt(hour: number): Sky {
@@ -99,6 +104,12 @@ function groundColors(season: Season, dark: boolean, sky: Sky): [string, string]
 
 const f = (n: number): string => (Math.round(n * 10) / 10).toString();
 
+/** Mix two hex colors (t = 0 → a, 1 → b). */
+function mix(a: string, b: string, t: number): string {
+  const ch = (h: string, i: number): number => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+  return '#' + [0, 1, 2].map((i) => Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t).toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * A soft closed shape: an ellipse whose edge rises and falls k times, smoothed into curves.
  * The second wave keeps the bumps from looking machine-even.
@@ -135,11 +146,11 @@ function skyLayer(sky: Sky, id: string): string {
   let s = `<rect width="200" height="200" fill="url(#${id}s)"/>`;
   if (sky === 'day')
     s +=
-      '<circle cx="30" cy="28" r="9" fill="#f9d77e"/>' +
+      '<circle cx="30" cy="28" r="15" fill="#fffbea" opacity=".6"/><circle cx="30" cy="28" r="9" fill="#f9d77e"/>' +
       cloud(128, 24, 30, 8, 0.9) +
       cloud(160, 40, 24, 7, 0.75);
-  if (sky === 'dawn') s += `<circle cx="34" cy="${GROUND_Y - 4}" r="9" fill="#f9d29a"/>`;
-  if (sky === 'dusk') s += `<circle cx="166" cy="${GROUND_Y - 4}" r="9" fill="#f6b38a"/>`;
+  if (sky === 'dawn') s += `<circle cx="34" cy="${GROUND_Y - 10}" r="26" fill="#fde6c4" opacity=".55"/><circle cx="34" cy="${GROUND_Y - 10}" r="10" fill="#f9d29a"/>`;
+  if (sky === 'dusk') s += `<circle cx="166" cy="${GROUND_Y - 10}" r="26" fill="#fbd6bd" opacity=".55"/><circle cx="166" cy="${GROUND_Y - 10}" r="10" fill="#f6b38a"/>`;
   if (sky === 'night') {
     s += `<circle cx="166" cy="30" r="9" fill="#f1ead0"/><circle cx="171" cy="26" r="8" fill="url(#${id}s)"/>`;
     const stars: [number, number, number][] = [[22, 22, 1.2], [46, 44, 0.8], [30, 76, 0.8], [62, 16, 0.8], [138, 18, 1.2], [182, 62, 0.8], [176, 96, 1.1], [18, 112, 0.8]];
@@ -148,10 +159,12 @@ function skyLayer(sky: Sky, id: string): string {
   return s;
 }
 
-function ground(id: string, sky: Sky, stage: number): string {
+function ground(id: string, sky: Sky, stage: number, far: string): string {
   if (sky === 'none') return `<ellipse cx="100" cy="${GROUND_Y + 4}" rx="76" ry="9" fill="url(#${id}g)"/>`;
   const G = GROUND_Y;
-  let s = `<path d="M0 ${G} Q100 ${G - 10} 200 ${G} V200 H0 Z" fill="url(#${id}g)"/>`;
+  // a far hill, half transparent so it takes the sky's color (depth without more things)
+  let s = `<path d="M0 ${G - 12} C30 ${G - 30} 62 ${G - 24} 88 ${G - 14} C120 ${G - 2} 150 ${G - 30} 200 ${G - 20} V${G} H0 Z" fill="${far}" opacity=".55"/>`;
+  s += `<path d="M0 ${G} Q100 ${G - 10} 200 ${G} V200 H0 Z" fill="url(#${id}g)"/>`;
   if (stage > 0) {
     const w = 10 + stage * 7;
     s += `<ellipse cx="100" cy="${G - 3.5}" rx="${w}" ry="2.6" fill="#000000" opacity=".1"/>`; // lies on the hill (its top is G-5)
@@ -166,7 +179,7 @@ function trunk(st: Stage): string {
     t = st.wt / 2;
   const body = `M${f(100 - b - 4)} ${G - 4} Q${f(100 - b)} ${G - 7} ${f(100 - b)} ${G - 12} L${f(100 - t)} ${yt} L${f(100 + t)} ${yt} L${f(100 + b)} ${G - 12} Q${f(100 + b)} ${G - 7} ${f(100 + b + 4)} ${G - 4} Z`;
   const shade = `M100 ${G - 4} L${f(100 + t * 0.15)} ${yt} L${f(100 + t)} ${yt} L${f(100 + b)} ${G - 12} Q${f(100 + b)} ${G - 7} ${f(100 + b + 4)} ${G - 4} Z`;
-  return `<path d="${body}" fill="${TRUNK}"/><path d="${shade}" fill="${TRUNK_SHADE}"/>`;
+  return `<path d="${body}" fill="${TRUNK}"/><path d="${shade}" fill="${TRUNK_SHADE}"/><rect x="${f(100 - t - 2)}" y="${yt}" width="${f(t * 2 + 4)}" height="${f(st.h * 0.22)}" fill="#000000" opacity=".16"/>`;
 }
 
 function crownCenter(st: Stage): [number, number] {
@@ -183,26 +196,79 @@ function branches(st: Stage): string {
     .join('');
 }
 
-function crown(st: Stage, id: string, c: Leaves, highlight: string, winter: boolean): string {
+/**
+ * Leaf clumps (dx, dy relative to the crown radii, r relative to rx), drawn back (top) to front (bottom).
+ * They merge into one soft silhouette; each clump is lit from the top left, so the crown has volume
+ * without outlines.
+ */
+const CLUMPS: Record<number, [number, number, number][]> = {
+  2: [[0, -0.3, 0.6], [-0.42, 0.2, 0.5], [0.42, 0.22, 0.5]],
+  3: [[0, -0.42, 0.55], [-0.46, 0.02, 0.5], [0.46, 0.04, 0.5], [0, 0.3, 0.5]],
+  4: [[0, -0.46, 0.5], [-0.5, -0.12, 0.45], [0.5, -0.1, 0.45], [-0.25, 0.28, 0.48], [0.28, 0.3, 0.46]],
+  5: [[0, -0.46, 0.5], [-0.5, -0.2, 0.45], [0.5, -0.2, 0.45], [-0.62, 0.22, 0.38], [0.62, 0.22, 0.38], [-0.22, 0.26, 0.48], [0.25, 0.28, 0.46]],
+};
+const clumpsOf = (stage: number): [number, number, number][] => CLUMPS[Math.min(5, Math.max(2, stage))];
+
+/** gold: the topmost clump's highlight at Lv.100 (only one, so it reads as a glow, not a stain) */
+function crown(st: Stage, stage: number, c: Leaves, highlight: string, winter: boolean, gold: string): string {
   const [cx, cy] = crownCenter(st),
-    d = blobPath(cx, cy, st.rx, st.ry, st.k);
-  // three flat tones: dark everywhere, the middle tone shifted up-left (dark stays as the lower-right shade),
-  // one light shape top-left; everything clipped to the crown's outline
-  return `<clipPath id="${id}k"><path d="${d}"/></clipPath><path d="${d}" fill="${c.dark}"/><g clip-path="url(#${id}k)"><path d="${blobPath(cx - st.rx * 0.1, cy - st.ry * 0.13, st.rx, st.ry, st.k)}" fill="${c.mid}"/><path d="${blobPath(cx - st.rx * 0.26, cy - st.ry * 0.36, st.rx * 0.5, st.ry * 0.4, 3, 0.08, 1.1)}" fill="${highlight}" opacity=".5"/><path d="${blobPath(cx - st.rx * 0.3, cy - st.ry * 0.45, st.rx * 0.36, st.ry * 0.28, 3, 0.08, 1.1)}" fill="${highlight}"/>${
-    winter ? `<ellipse cx="${f(cx - st.rx * 0.05)}" cy="${f(cy - st.ry * 1.02)}" rx="${f(st.rx * 0.95)}" ry="${f(st.ry * 0.4)}" fill="#fbfdff"/>` : ''
-  }</g>`;
+    sq = 0.92; // clumps are a little wider than tall
+  const list = clumpsOf(stage);
+  // the silhouette first (all clumps in shade), then each clump's lit part in order back to front:
+  // a front clump's shade edge falls over the clump behind it, which separates the clumps softly
+  let s = list.map(([dx, dy, rr], i) => `<path d="${blobPath(cx + dx * st.rx, cy + dy * st.ry, rr * st.rx, rr * st.rx * sq, 5, 0.035, i * 1.3)}" fill="${c.dark}"/>`).join('');
+  // the shade a front clump casts on the one behind: between dark and mid, so the seams never read as outlines
+  const seam = mix(c.dark, c.mid, 0.5);
+  let lit = 0;
+  list.forEach(([dx, dy, rr], i) => {
+    const x = cx + dx * st.rx,
+      y = cy + dy * st.ry,
+      r = rr * st.rx,
+      top = dy < 0;
+    // lower clumps repeat their shade so it covers the lit clumps behind them
+    if (i >= 3) s += `<path d="${blobPath(x, y, r, r * sq, 5, 0.035, i * 1.3)}" fill="${seam}"/>`;
+    // the lit part, shifted toward the light (stays inside the clump, so a crescent of shade remains)
+    s += `<path d="${blobPath(x - r * 0.07, y - r * 0.09, r * 0.88, r * 0.88 * sq, 5, 0.035, i * 1.3 + 0.5)}" fill="${c.mid}"/>`;
+    // a soft highlight only on the upper clumps, where the light falls
+    // a soft highlight on the two upper clumps only, where the light falls
+    if (top && lit++ < 2) s += `<path d="${blobPath(x - r * 0.3, y - r * 0.36, r * 0.42, r * 0.34, 3, 0.06, i)}" fill="${i === 0 && gold ? gold : highlight}" opacity="${i === 0 && gold ? 1 : 0.6}"/>`;
+    if (winter && top && i < 3) s += `<path d="M${f(x - r * 0.62)} ${f(y - r * 0.5)} Q${f(x - r * 0.1)} ${f(y - r * 1.02)} ${f(x + r * 0.5)} ${f(y - r * 0.58)} Q${f(x + r * 0.2)} ${f(y - r * 0.5)} ${f(x)} ${f(y - r * 0.56)} Q${f(x - r * 0.3)} ${f(y - r * 0.44)} ${f(x - r * 0.62)} ${f(y - r * 0.5)} Z" fill="#fbfdff" opacity=".92"/>`;
+  });
+  return s;
 }
 
-/** Small round things in the crown (blossoms or fruit): fixed places, at most five. */
+/** Spots on the crown for collected leaves: spread over the clumps, the first ones in the most visible places. */
+const LEAF_SPOTS: [number, number, number][] = [
+  [-0.3, -0.5, -40], [0.38, -0.36, 30], [-0.62, 0.02, -70], [0.66, 0.08, 60], [0.05, -0.12, -10], [-0.28, 0.36, 200],
+  [0.3, 0.42, 160], [-0.05, -0.75, 10], [0.6, -0.5, 45], [-0.68, -0.38, -50], [0.12, 0.5, 180], [-0.5, 0.44, 210],
+];
+function collected(st: Stage, n: number, color: string): string {
+  const [cx, cy] = crownCenter(st),
+    k = Math.min(1.2, st.rx / 50);
+  let d = '';
+  for (const [dx, dy, deg] of LEAF_SPOTS.slice(0, n)) {
+    const x = cx + dx * st.rx,
+      y = cy + dy * st.ry,
+      a = (deg * Math.PI) / 180,
+      len = 9 * k,
+      ux = Math.sin(a),
+      uy = -Math.cos(a),
+      w = len * 0.45;
+    d += `M${f(x)} ${f(y)}Q${f(x + ux * len * 0.5 - uy * w)} ${f(y + uy * len * 0.5 + ux * w)} ${f(x + ux * len)} ${f(y + uy * len)}Q${f(x + ux * len * 0.5 + uy * w)} ${f(y + uy * len * 0.5 - ux * w)} ${f(x)} ${f(y)}Z`;
+  }
+  return d ? `<path class="tree-leaf" d="${d}" fill="${color}"/>` : '';
+}
+
+/** Small round things in the crown (blossoms or fruit): fixed places, at most three so the crown stays calm. */
 const SPOTS: [number, number][] = [[-0.45, 0.12], [0.22, -0.28], [0.52, 0.22], [-0.12, 0.46], [-0.18, -0.52]];
 function spots(st: Stage, draw: (x: number, y: number, r: number) => string): string {
   const [cx, cy] = crownCenter(st),
     r = Math.min(1, st.rx / 30); // smaller crowns get smaller and fewer spots
-  return SPOTS.slice(0, st.rx < 30 ? 3 : 5)
+  return SPOTS.slice(0, st.rx < 30 ? 2 : 3)
     .map(([dx, dy]) => draw(cx + dx * st.rx, cy + dy * st.ry, r))
     .join('');
 }
-const blossom = (x: number, y: number, k: number): string => `<circle cx="${f(x)}" cy="${f(y)}" r="${f(3.2 * k)}" fill="${BLOSSOM}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(1.1 * k)}" fill="#fff4c4"/>`;
+const blossom = (x: number, y: number, k: number): string => `<circle cx="${f(x)}" cy="${f(y)}" r="${f(2.8 * k)}" fill="${BLOSSOM}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(1.1 * k)}" fill="#fff4c4"/>`;
 
 const bird = (x: number, y: number, c: string, flip = false): string =>
   `<g transform="translate(${x} ${y})${flip ? ' scale(-1 1)' : ''}"><ellipse cx="0" cy="0" rx="5" ry="3.8" fill="${c}"/><circle cx="4" cy="-3" r="2.8" fill="${c}"/><circle cx="4.8" cy="-3.5" r=".7" fill="#22302a"/><path d="M6.6 -3 l2.6 .7 l-2.6 .7 Z" fill="#e7b65a"/></g>`;
@@ -250,27 +316,34 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
     sky = o.sky || 'none',
     season = o.season || 'summer',
     dark = !!o.dark,
-    leaves = LEAVES[season],
+    night = sky === 'night',
+    // at night the leaves are a quarter darker, so the tree sits in the scene instead of glowing
+    leaves = night ? { light: mix(LEAVES[season].light, '#1a2530', 0.25), mid: mix(LEAVES[season].mid, '#1a2530', 0.25), dark: mix(LEAVES[season].dark, '#1a2530', 0.25) } : LEAVES[season],
     // the light side warms at Lv.50 and turns golden at Lv.100 (and with the last mark)
-    highlight = L >= 99 || m === 9 ? '#eadf9a' : L >= 49 ? (season === 'autumn' ? '#f7d68e' : '#cfe3a0') : leaves.light,
+    // the light side warms at Lv.50; at Lv.100 (and with the last mark) the top clump turns golden
+    gold = L >= 99 || m === 9 ? '#f2cf72' : '',
+    highlight = season === 'winter' ? '#e4ece8' : L >= 49 ? (season === 'autumn' ? '#f7d68e' : '#b8db92') : leaves.light,
     skyC = sky === 'none' ? SKY.day.light : SKY[sky][dark ? 'dark' : 'light'],
     gr = groundColors(season, dark, sky),
+    // small trees show fewer collected leaves so the crown stays calm
+    lf = Math.min(stage >= 5 ? LEAF_MAX : stage, Math.max(0, Math.floor(o.leaves || 0))),
     id = `tr${++seq}`,
     z = ZOOM[stage];
   let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset="1" stop-color="${skyC[1]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset="1" stop-color="${gr[1]}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
   s += skyLayer(sky, id);
   if (z !== 1) s += `<g transform="translate(100 ${GROUND_Y}) scale(${z}) translate(-100 -${GROUND_Y})">`;
-  s += ground(id, sky, stage);
+  // the far hill's color: night and dark are deep, otherwise a lighter version of the season's ground
+  s += ground(id, sky, stage, sky === 'night' ? '#2c3d3a' : dark ? '#3a4f45' : season === 'winter' ? '#dfe8ee' : season === 'autumn' ? '#d8d6a6' : '#b4d4b0');
   if (stage === 0) {
     s += `<ellipse cx="100" cy="${GROUND_Y - 1}" rx="14" ry="4.5" fill="#b89a76"/><ellipse cx="100" cy="${GROUND_Y - 4}" rx="6" ry="4.5" fill="#8a5a2b"/><ellipse cx="98" cy="${GROUND_Y - 5.5}" rx="2" ry="1.2" fill="#a9774a"/>`;
   } else if (stage === 1) {
     const top = GROUND_Y - 22;
     s += `<g class="tree-body"><g class="tree-crown"><path d="M100 ${GROUND_Y - 2} C99 ${GROUND_Y - 10} 101 ${top + 8} 100 ${top}" stroke="#5d9b62" stroke-width="2.2" fill="none" stroke-linecap="round"/><path d="M100 ${top} Q92 ${top - 7} 86 ${top - 2} Q93 ${top + 4} 100 ${top} Z" fill="#8cc98f"/><path d="M100 ${top} Q108 ${top - 7} 114 ${top - 2} Q107 ${top + 4} 100 ${top} Z" fill="#5fa874"/></g></g>`;
   } else {
-    s += `<g class="tree-body">${trunk(st)}<g class="tree-crown">${branches(st)}${crown(st, id, leaves, highlight, season === 'winter')}`;
+    s += `<g class="tree-body">${trunk(st)}<g class="tree-crown">${branches(st)}${crown(st, stage, leaves, highlight, season === 'winter', gold)}${collected(st, lf, '#ffe27a')}`;
     // blossoms from 花の大樹 (or in spring); when the weekly goal is reached they become fruit
     if (o.fruit) s += spots(st, (x, y, k) => `<g class="fruit"><circle cx="${f(x)}" cy="${f(y)}" r="${f(4.6 * k)}" fill="${FRUIT[season]}"/><circle cx="${f(x - 1.5 * k)}" cy="${f(y - 1.5 * k)}" r="${f(1.3 * k)}" fill="#ffffff" opacity=".6"/></g>`);
-    else if (stage >= 6 || (season === 'spring' && stage >= 3)) s += spots(st, blossom);
+    else if ((stage >= 6 && season !== 'winter') || (season === 'spring' && stage >= 3)) s += spots(st, blossom);
     s += '</g></g>';
   }
   s += mark(m, st, sky === 'night');

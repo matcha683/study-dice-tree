@@ -9,7 +9,7 @@ import { DAY_START_HOUR, appDay, appDayTime } from '../src/features/day';
 import { EXTRA } from '../src/legacy/extraQuestions';
 import { BASE } from '../src/legacy/data';
 import { BACKUP_APP, makeBackup, parseBackup } from '../src/native/backup';
-import { MARKS, blobPath, seasonAt, skyAt, treeSvg } from '../src/features/treeArt';
+import { LEAF_MAX, MARKS, blobPath, seasonAt, skyAt, treeSvg } from '../src/features/treeArt';
 import { fiscalYear, monthLabel, monthSlot, yearMondays, yearStats, yearSubjects, yearTreeSvg, yearsWithData } from '../src/features/yearTree';
 
 describe('app day (4:00 – 27:59)', () => {
@@ -346,10 +346,29 @@ describe('tree art', () => {
     expect(MARKS.length).toBe(10);
   });
 
-  it('stays calm: few shapes, at most five blossoms or fruit', () => {
-    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter' }))).toBeLessThan(60);
-    expect((treeSvg(7, { fruit: true }).match(/class="fruit"/g) || []).length).toBe(5);
+  it('stays calm: few shapes, at most three blossoms or fruit', () => {
+    for (const sky of ['day', 'night'] as const) expect(count(treeSvg(99, { sky, fruit: true, season: 'winter', leaves: 99 }))).toBeLessThan(64);
+    expect((treeSvg(7, { fruit: true }).match(/class="fruit"/g) || []).length).toBe(3);
     expect(treeSvg(7, { fruit: true })).not.toContain('#f4b6c8'); // blossoms turn into fruit, not both
+  });
+
+  it('shows collected leaves on the crown, capped so it stays calm', () => {
+    const lf = (svg: string): number => ((svg.match(/class="tree-leaf" d="([^"]*)"/) || ['', ''])[1].match(/M/g) || []).length;
+    expect(lf(treeSvg(7, { leaves: 0 }))).toBe(0);
+    expect(lf(treeSvg(7, { leaves: 5 }))).toBe(5);
+    expect(lf(treeSvg(7, { leaves: 300 }))).toBe(LEAF_MAX);
+    expect(lf(treeSvg(2, { leaves: 300 }))).toBe(2); // a small tree shows fewer
+    expect(lf(treeSvg(0, { leaves: 300 }))).toBe(0); // the seed has no crown
+  });
+
+  it('keeps winter quiet: snow on the top clumps, no blossoms; clumps grow with the stage', () => {
+    const w = treeSvg(7, { season: 'winter' });
+    expect(w).toContain('#fbfdff');
+    expect(w).not.toContain('#f4b6c8');
+    expect(treeSvg(7, { season: 'summer' })).not.toContain('#fbfdff');
+    const clumps = (l: number): number => (treeSvg(l).match(/fill="#2a7d4f"/g) || []).length;
+    expect([2, 3, 4, 5, 6, 7].map(clumps)).toEqual([3, 4, 5, 7, 7, 7]);
+    expect(treeSvg(7, { sky: 'day' })).toContain('opacity=".55"'); // the far hill
   });
 
   it('is deterministic apart from the unique ids', () => {

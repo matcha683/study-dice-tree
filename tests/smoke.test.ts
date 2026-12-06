@@ -578,7 +578,7 @@ describe('Study Dice Tree engine', () => {
     st.dm = { ...st.dm, [appDay()]: 30 };
     g().go('home');
     expect(main().textContent).toContain('1 / 1日');
-    expect(main().querySelectorAll('#hxTree .fruit').length).toBe(5);
+    expect(main().querySelectorAll('#hxTree .fruit').length).toBe(3);
     expect(main().textContent).toContain('木に実がなりました');
     st.wd = 7;
     st.dm = {};
