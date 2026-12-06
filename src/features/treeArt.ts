@@ -256,8 +256,72 @@ function landscape(sc: Scene | null, id: string, stage: number, gr: [string, str
   const mid = night ? '#22332e' : sc.dark ? '#3f5048' : mix(c[2], gr[0], 0.55);
   s += `<path d="M0 ${G - 12} C30 ${G - 30} 62 ${G - 24} 88 ${G - 14} C120 ${G - 2} 150 ${G - 30} 200 ${G - 20} V${G} H0 Z" fill="${mid}" stroke="${c[2]}" stroke-width=".8" stroke-opacity="${night ? 0.25 : 0.5}"/>`;
   s += `<path d="M0 ${G} Q100 ${G - 10} 200 ${G} V200 H0 Z" fill="url(#${id}g)"/>`;
-  if (season === 'winter' && (night || sc.dark)) s += `<path d="M0 ${G} Q100 ${G - 10} 200 ${G}" stroke="#cfd9e6" stroke-width="2" fill="none" opacity=".8"/>`;
+  s += groundDetail(sc, stage);
   if (stage > 0) s += `<ellipse cx="100" cy="${G - 3.5}" rx="${10 + stage * 7}" ry="2.6" fill="#000000" opacity=".1"/>`; // lies on the hill
+  return s;
+}
+
+/** Ground accents in the colors of the ground itself (value changes only, no new hues). */
+interface GroundTones {
+  edge: string;
+  front: string;
+  path: string;
+  tuft: string;
+  stone: [string, string];
+  dot: string;
+}
+function groundTones(season: Season, dim: boolean): GroundTones {
+  if (season === 'winter')
+    return dim
+      ? { edge: '#dde6f0', front: '#4d5a6c', path: '', tuft: '#8a8170', stone: ['#c9d4e3', '#56647a'], dot: '#465264' }
+      : { edge: '#ffffff', front: '#c9d5e1', path: '', tuft: '#b8a98a', stone: ['#ffffff', '#c9d4e3'], dot: '#b9c6d4' };
+  if (dim) return { edge: '#5a7360', front: '#2c3d33', path: '#475a49', tuft: '#2b3f33', stone: ['#55645b', '#26332c'], dot: '#23332a' };
+  if (season === 'autumn') return { edge: '#f3efcc', front: '#aeb487', path: '#ece2bd', tuft: '#b3ad72', stone: ['#e4e4d8', '#959c99'], dot: '#9da57a' };
+  return { edge: '#eaf2d0', front: '#93b68c', path: '#ebe2c2', tuft: '#86b878', stone: ['#e3e7df', '#8f9aa8'], dot: '#82a67c' };
+}
+const tuft = (x: number, y: number, c: string): string =>
+  `<path d="M${x} ${y} l1.2 -4.2 l1 3 l1.2 -5 l1 5 l1.1 -3.4 l1 4.6 Z" fill="${c}"/>`;
+const stone = (x: number, y: number, r: number, [top, shade]: [string, string]): string =>
+  `<ellipse cx="${f(x + 0.6)}" cy="${f(y + 0.7)}" rx="${r}" ry="${f(r * 0.55)}" fill="${shade}"/><ellipse cx="${x}" cy="${y}" rx="${r}" ry="${f(r * 0.5)}" fill="${top}"/>`;
+/**
+ * The near ground, like stacked paper: a lit top edge (brighter on the left, where the light comes from), a darker
+ * strip in front, and a few grouped accents that arrive as the tree grows: tufts (Lv.4), stones (Lv.5), a path to
+ * the tree (Lv.6), then one step per sky unlock: stepping stones and specks (Lv.20), a small pond (Lv.40), a warm
+ * edge (Lv.50), more seasonal ground (Lv.60). Accents stay out of the props' spots (flowers x 22–51, rabbit
+ * x 114–134, birds x 140–180 above y 166) and below the hill, so nothing overlaps at any level.
+ */
+function groundDetail(sc: Scene, stage: number): string {
+  const G = GROUND_Y,
+    { sky, season, L, id } = sc,
+    dim = sky === 'night' || sc.dark,
+    t = groundTones(season, dim),
+    edge = !dim && L >= U_WARM ? mix(t.edge, '#fff6dc', 0.45) : t.edge;
+  let s = `<linearGradient id="${id}e" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${edge}" stop-opacity=".95"/><stop offset="1" stop-color="${edge}" stop-opacity=".3"/></linearGradient>`;
+  s += `<path d="M0 ${G} Q100 ${G - 10} 200 ${G} L200 ${G + 1.6} Q100 ${G - 8} 0 ${G + 2.2} Z" fill="url(#${id}e)"/>`;
+  s += `<path d="M0 186 Q50 180 110 184 T200 182 V200 H0 Z" fill="${t.front}"/>`;
+  if (stage >= 3) s += tuft(8, 172, t.tuft) + tuft(186, 177, t.tuft) + (stage >= 4 ? tuft(106, 181, t.tuft) : '');
+  if (stage >= 4) s += stone(58, 176, 3.4, t.stone) + stone(152, 181, 2.8, t.stone);
+  // a path from the tree toward the viewer (not on snow)
+  if (stage >= 5 && t.path) {
+    s += `<path d="M97 163 Q93 176 72 189 Q62 196 59 200 H83 Q87 191 100 178 Q105 170 103 163 Z" fill="${t.path}"/>`;
+    if (L >= U_FAR) s += [[96.5, 171, 2.2], [86, 182, 2.8], [74, 193, 3.4]].map(([x, y, r]) => `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${f(r * 0.45)}" fill="${t.stone[0]}"/>`).join('');
+  }
+  if (L >= U_FAR)
+    s += [[30, 193], [34, 196], [38, 192], [128, 191], [133, 195], [170, 194]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r=".7" fill="${t.dot}"/>`).join('');
+  if (L >= U_HALO) {
+    // a small pond (ice in winter) that mirrors the sky
+    const water = season === 'winter' ? (dim ? '#8796ab' : '#dfe9f2') : dim ? '#2a3a4e' : mix(sc.c[1], '#ffffff', 0.15);
+    s += `<ellipse cx="184" cy="187" rx="12" ry="3" fill="${water}"/><ellipse cx="180" cy="186.2" rx="6" ry=".6" fill="#ffffff" opacity="${dim ? 0.25 : 0.6}"/>`;
+  }
+  if (!dim && stage >= 5) {
+    const full = L >= U_SEASON;
+    if (season === 'autumn')
+      s += [[8, 190, '#e0a35a', -20], [14, 195, '#c9773f', 25], [118, 188, '#d9b04a', 10], ...(full ? [[124, 194, '#e0a35a', -30], [20, 192, '#d9b04a', 40]] : [])]
+        .map(([x, y, c, r]) => `<ellipse cx="${x}" cy="${y}" rx="2.2" ry="1" fill="${c}" transform="rotate(${r} ${x} ${y})"/>`)
+        .join('');
+    if (season === 'spring')
+      s += [[64, 184], [116, 190], [142, 196], ...(full ? [[12, 182], [160, 190]] : [])].map(([x, y]) => `<circle cx="${x}" cy="${y}" r=".9" fill="#f4c6cf"/>`).join('');
+  }
   return s;
 }
 
@@ -503,7 +567,7 @@ export function treeSvg(level: number, o: TreeOptions = {}): string {
     // collected leaves: every 12 ripen into a golden fruit, so the crown never turns all yellow
     lf = leafShow(o.leaves || 0, stage),
     z = ZOOM[stage];
-  let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' || o.edge ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset=".55" stop-color="${skyC[1]}"/><stop offset=".8" stop-color="${skyC[2]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset="1" stop-color="${gr[1]}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
+  let s = `<svg viewBox="0 0 200 200" class="tree" role="img" aria-label="成長した木（Lv.${L + 1}）"><defs><clipPath id="${id}c"><rect width="200" height="200" rx="${sky === 'none' || o.edge ? 0 : 24}"/></clipPath><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${skyC[0]}"/><stop offset=".55" stop-color="${skyC[1]}"/><stop offset=".8" stop-color="${skyC[2]}"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${gr[0]}"/><stop offset=".6" stop-color="${gr[1]}"/><stop offset="1" stop-color="${mix(gr[1], '#3d4a6b', 0.14)}"/></linearGradient></defs><g clip-path="url(#${id}c)">`;
   if (sc) s += skyLayer(sc);
   if (z !== 1) s += `<g transform="translate(100 ${GROUND_Y}) scale(${z}) translate(-100 -${GROUND_Y})">`;
   s += landscape(sc, id, stage, gr);

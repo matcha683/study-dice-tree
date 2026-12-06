@@ -338,6 +338,25 @@ describe('tree art', () => {
     expect([seasonAt(3), seasonAt(6), seasonAt(9), seasonAt(0)]).toEqual(['spring', 'summer', 'autumn', 'winter']);
   });
 
+  it('layers the ground like paper and adds grouped accents as the tree grows', () => {
+    const path = 'M97 163 Q93 176', pond = 'cx="184" cy="187"', strip = 'M0 186 Q50 180';
+    // every scene: a lit top edge and a darker strip in front
+    expect(treeSvg(0, { sky: 'day' })).toContain(strip);
+    expect(treeSvg(0, { sky: 'day' })).toMatch(/fill="url\(#tr\d+e\)"/);
+    // small trees keep the ground calm; the path comes with 大樹, the pond at Lv.40
+    expect(treeSvg(2, { sky: 'day' })).not.toContain('l1.2 -4.2');
+    expect(treeSvg(4, { sky: 'day' })).not.toContain(path);
+    expect(treeSvg(5, { sky: 'day' })).toContain(path);
+    expect(treeSvg(38, { sky: 'day' })).not.toContain(pond);
+    expect(treeSvg(39, { sky: 'day' })).toContain(pond);
+    // no path on snow; fallen leaves in autumn but not at night
+    expect(treeSvg(60, { sky: 'day', season: 'winter' })).not.toContain(path);
+    expect(treeSvg(60, { sky: 'day', season: 'autumn' })).toContain('fill="#c9773f"');
+    expect(treeSvg(60, { sky: 'night', season: 'autumn' })).not.toContain('fill="#c9773f"');
+    // no scene, no accents
+    expect(treeSvg(60, { sky: 'none' })).not.toContain(strip);
+  });
+
   it('draws square corners when the tree spans the screen (home), rounded ones elsewhere', () => {
     expect(treeSvg(20, { sky: 'day' })).toContain('rx="24"');
     expect(treeSvg(20, { sky: 'day', edge: true })).not.toContain('rx="24"');
