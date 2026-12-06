@@ -1,7 +1,8 @@
 // Pure logic of the new features: review schedule, physics, haptic mapping, backup format.
 import { describe, expect, it } from 'vitest';
-import { REVIEW_INTERVALS, addDays, applyReview, dueCount, isDue, scheduleLegacy, type ReviewRecord } from '../src/features/review';
-import { cleanField, importQuestions, mergeQuestions, parseDelimited } from '../src/features/importQuestions';
+import { REVIEW_INTERVALS, REVIEW_NUDGE_DAYS, addDays, applyReview, dueCount, isDue, reviewNoticePlan, scheduleLegacy, type ReviewRecord } from '../src/features/review';
+import { cleanState } from '../src/features/stateGuard';
+import { answerNo, cleanField, importQuestions, mergeQuestions, parseDelimited } from '../src/features/importQuestions';
 import { PRESS, PRESS_DEPTH, RELEASE, dampingRatio, squash, stepSpring } from '../src/features/physics';
 import { patternToSteps } from '../src/native/haptics';
 import { bezier, particleCount } from '../src/features/xpFx';
@@ -490,5 +491,71 @@ describe('year tree (April start)', () => {
     expect(new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('parsererror')).toBeNull();
     // an empty year is still a tree (bare branches), nothing withers
     expect(yearTreeSvg({}, 2026, { today: '2026-05-28' })).toContain('stroke-opacity="0.15"');
+  });
+});
+
+describe('saved data check (stateGuard)', () => {
+  const defaults = { xp: 0, logs: [], q: {}, exam: '', sess: null, todo: [] };
+  it('drops prototype keys at every depth', () => {
+    const raw = JSON.parse('{"xp":3,"__proto__":{"evil":1},"q":{"a":{"w":0,"m":true,"constructor":{"x":1}}}}');
+    const out = cleanState(raw, defaults);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(Object.keys(out)).toEqual(['xp', 'q']);
+    expect(Object.keys((out.q as Record<string, object>).a)).toEqual(['w', 'm']);
+  });
+  it('drops fields of the wrong type, keeps unknown optional ones, and lets null-default fields hold objects', () => {
+    const out = cleanState({ xp: '9', logs: {}, q: [], exam: 5, sess: { t: 1 }, lf: 4 }, defaults);
+    expect(out).toEqual({ sess: { t: 1 }, lf: 4 });
+  });
+  it('drops list items whose id is not a plain number or word (ids go into onclick handlers)', () => {
+    const out = cleanState({ todo: [{ id: 1 }, { id: 'i3f9' }, { id: '1);alert(1)//' }, { id: '<b>' }, { id: Infinity }, { t: 'no id' }] }, defaults);
+    expect(out.todo).toEqual([{ id: 1 }, { id: 'i3f9' }, { t: 'no id' }]);
+    expect(cleanState(null, defaults)).toEqual({});
+    expect(cleanState([1, 2], defaults)).toEqual({});
+  });
+});
+
+describe('review notices', () => {
+  const rec = (due: string): ReviewRecord => ({ w: 0, m: true, n: 1, due });
+  const today = '2026-12-06';
+  it('plans the next review day and one follow-up a few days later', () => {
+    const q = { a: rec('2026-12-10'), b: rec('2026-12-20') };
+    expect(reviewNoticePlan(q, ['a', 'b'], today, { cap: 20, leftToday: 20, todayOpen: true })).toEqual([
+      { day: '2026-12-10', count: 1, nudge: false },
+      { day: addDays('2026-12-10', REVIEW_NUDGE_DAYS), count: 1, nudge: true },
+    ]);
+  });
+  it('uses today while its time has not passed, otherwise tomorrow for what is left', () => {
+    const q = { a: rec('2026-12-01'), b: rec('2026-12-06') };
+    expect(reviewNoticePlan(q, ['a', 'b'], today, { cap: 20, leftToday: 1, todayOpen: true })[0]).toEqual({ day: today, count: 1, nudge: false });
+    expect(reviewNoticePlan(q, ['a', 'b'], today, { cap: 20, leftToday: 20, todayOpen: false })[0]).toEqual({ day: '2026-12-07', count: 2, nudge: false });
+  });
+  it('plans nothing when nothing is in review, and caps the count', () => {
+    expect(reviewNoticePlan({}, [], today, { cap: 20, leftToday: 20, todayOpen: true })).toEqual([]);
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => ['q' + i, rec('2026-12-07')]));
+    expect(reviewNoticePlan(many, Object.keys(many), today, { cap: 20, leftToday: 20, todayOpen: false })[0].count).toBe(20);
+  });
+});
+
+describe('import fixes', () => {
+  it('reads answers 1–4 and A–D (half or full width)', () => {
+    expect(['1', '4', 'A', 'd', 'Ｂ', '３', ' 2 '].map(answerNo)).toEqual([1, 4, 1, 4, 2, 3, 2]);
+    expect(['0', '5', 'E', '', undefined, '12'].map(answerNo)).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+  it('skips a four-choice row with a wrong answer number instead of making a card with a wrong answer', () => {
+    const r = importQuestions(['問1,ア,イ,ウ,エ,5', '問2,ア,イ,ウ,エ,B', '表,裏'].join('\n'), 'x');
+    expect(r.skipped).toBe(1);
+    expect(r.questions.map((q) => q.k)).toEqual(['mc', 'card']);
+    expect(r.questions[0].a).toBe(1);
+  });
+  it('keeps an Anki card whose last column is a short tag', () => {
+    const r = importQuestions('食べる,to eat,例文,補足,メモ,N5', 'x');
+    expect(r.skipped).toBe(0);
+    expect(r.questions[0]).toMatchObject({ k: 'card', back: 'to eat' });
+  });
+  it('keeps formulas with < and > but removes HTML tags', () => {
+    expect(cleanField('<ruby>漢字<rt>かんじ</rt></ruby>と<anki-mathjax>x^2</anki-mathjax>')).toBe('漢字かんじとx^2');
+    expect(cleanField('x < 5 かつ y > 3')).toBe('x < 5 かつ y > 3');
+    expect(cleanField('<b>太字</b><br>次の行<span style="x">s</span>')).toBe(['太字', '次の行s'].join('\n'));
   });
 });

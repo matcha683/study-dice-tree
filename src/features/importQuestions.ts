@@ -50,13 +50,24 @@ const ENT: Record<string, string> = { '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', 
 export function cleanField(s: string): string {
   return s
     .replace(/<br\s*\/?>|<\/div>|<\/p>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
+    // only real HTML tags (Anki exports): a formula such as 「x < 5 かつ y > 3」 keeps its text
+    .replace(/<\/?(?:a|b|i|u|s|em|strong|span|div|p|br|font|sub|sup|small|big|code|pre|ul|ol|li|img|hr|h[1-6]|table|thead|tbody|tr|td|th|ruby|rt|rp|rb|mark|del|ins|blockquote|center|section|article|svg|path|style|[a-z]+-[a-z-]+)\b[^>]*>/gi, '')
     .replace(/&nbsp;|&amp;|&lt;|&gt;|&quot;|&#39;/g, (m) => ENT[m])
     .replace(/\[sound:[^\]]*\]/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .slice(0, MAX_FIELD);
 }
+
+/** The answer column of a four-choice row: 1–4 or A–D (half or full width). 0 when it is not one of them. */
+export function answerNo(v: string | undefined): number {
+  const t = (v || '').trim().replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toUpperCase();
+  const i = ['1', '2', '3', '4'].indexOf(t) + 1 || ['A', 'B', 'C', 'D'].indexOf(t) + 1;
+  return i;
+}
+/** Looks like an answer number (one digit), so the row was meant as a four-choice question. Letters are not
+ * counted: a short Anki tag such as 「N5」 in that column is a card, not a broken four-choice row. */
+const SHORT_ANSWER = /^\s*[0-9０-９]\s*$/;
 
 /** Small stable hash, so importing the same file twice does not duplicate questions. */
 const hash = (s: string): string => {
@@ -91,9 +102,11 @@ export function importQuestions(text: string, cat: string): ImportResult {
   let skipped = 0;
   for (const r of rows.slice(0, IMPORT_MAX)) {
     const [q, ...rest] = r;
-    const ans = Number(rest[4]);
-    if (q && rest.length >= 5 && rest.slice(0, 4).every(Boolean) && Number.isInteger(ans) && ans >= 1 && ans <= 4) {
+    const ans = answerNo(rest[4]);
+    if (q && rest.length >= 5 && rest.slice(0, 4).every(Boolean) && ans) {
       out.push({ id: 'i' + hash(c + '|' + q + '|' + rest.slice(0, 4).join('|')), cat: c, sub: '取り込み', t: 'q', d: 2, k: 'mc', q, c: rest.slice(0, 4), a: ans - 1, e: rest[5] || '' });
+    } else if (q && rest.length >= 5 && rest.slice(0, 4).every(Boolean) && SHORT_ANSWER.test(rest[4] || '')) {
+      skipped++; // a four-choice row whose answer is not 1–4: skipped, never turned into a card with a wrong answer
     } else if (q && rest[0]) {
       out.push({ id: 'i' + hash(c + '|' + q + '|' + rest[0]), cat: c, sub: '取り込み', t: 'q', d: 2, k: 'card', q, e: rest.slice(1).filter(Boolean).join('\n'), back: rest[0] });
     } else skipped++;

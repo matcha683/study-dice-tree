@@ -69,36 +69,37 @@ export function syncStudyReminders(rems: StudyReminder[]): Promise<ReminderSyncR
 
 /* ------------------------------------------------ [app] review reminder */
 
-/** One-shot notification for 「今日の復習」 (ID 3000). */
-const REVIEW_ID = 3000;
+/** 「今日の復習」 notices: the next review day (ID 3000) and one follow-up a few days later (ID 3001). */
+const REVIEW_IDS = [3000, 3001];
 
 export interface ReviewNotice {
   /** epoch ms to notify */
   at: number;
   /** questions due at that time */
   count: number;
+  /** the gentle follow-up when the app stayed closed */
+  nudge?: boolean;
 }
 
 /**
- * Replace the pending review notification with `next` (or just clear it when null).
+ * Replace the pending review notices with `next` (or just clear them when empty).
  * The page recomputes this after every answer and when the app goes to the background.
  */
-export function syncReviewNotification(next: ReviewNotice | null): Promise<ReminderSyncResult | undefined> {
+export function syncReviewNotification(next: ReviewNotice[]): Promise<ReminderSyncResult | undefined> {
   if (!isNative()) return Promise.resolve('web');
   return enqueue(async (): Promise<ReminderSyncResult> => {
-    await LocalNotifications.cancel({ notifications: [{ id: REVIEW_ID }] });
-    if (!next || next.count <= 0 || next.at <= Date.now()) return 'none';
+    await LocalNotifications.cancel({ notifications: REVIEW_IDS.map((id) => ({ id })) });
+    const list = next.filter((n) => n.count > 0 && n.at > Date.now()).slice(0, REVIEW_IDS.length);
+    if (!list.length) return 'none';
     if (!(await ensureNotificationPermission())) return 'denied';
     await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: REVIEW_ID,
-          title: '今日の復習',
-          body: `復習する問題が${next.count}問あります。忘れる前に解き直しましょう。`,
-          schedule: { at: new Date(next.at), allowWhileIdle: true },
-          extra: { kind: 'review' },
-        },
-      ],
+      notifications: list.map((n, i) => ({
+        id: REVIEW_IDS[i],
+        title: '今日の復習',
+        body: n.nudge ? `復習する問題が${n.count}問たまっています。1問だけでも解き直してみませんか。` : `復習する問題が${n.count}問あります。忘れる前に解き直しましょう。`,
+        schedule: { at: new Date(n.at), allowWhileIdle: true },
+        extra: { kind: 'review' },
+      })),
     });
     return 'scheduled';
   });

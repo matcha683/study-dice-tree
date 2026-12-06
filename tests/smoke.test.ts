@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { exposeOn, mountEngine, restoreState, _state } from '../src/legacy/engine';
+import { dueCheck, exposeOn, mountEngine, restoreState, _state } from '../src/legacy/engine';
 import { makeBackup } from '../src/native/backup';
 import { addDays } from '../src/features/review';
 import { appDay } from '../src/features/day';
@@ -160,7 +160,7 @@ describe('Study Dice Tree engine', () => {
     expect(_state().hx).toBe(_state().xp); // the gain is consumed once
     expect(document.getElementById('hxBar')).not.toBeNull();
     expect(document.getElementById('hxHi')).not.toBeNull(); // highlighted gain
-    expect(document.getElementById('hxGain')?.textContent).toMatch(/^\+\d+分の経験値$/);
+    expect(document.getElementById('hxGain')?.textContent).toMatch(/^経験値 \+\d+$/);
   });
 
   it("asks once a day in the next-step card whether today's material is decided; 決まっていない opens the roulette tab", () => {
@@ -246,6 +246,9 @@ describe('Study Dice Tree engine', () => {
     const pop = document.getElementById('pop') as HTMLElement;
     expect(pop.textContent).toContain('30秒ふり返り');
     expect(pop.textContent).toContain('インスタ見たい'); // あとで箱 is shown here
+    // the rating and 「次はここから」 sit in the 「もっと書く」 fold, and are still recorded from there
+    expect(document.getElementById('fc4')?.closest('details')).not.toBeNull();
+    expect(document.getElementById('rfNx')?.closest('details')).not.toBeNull();
     g().fcSet(4);
     (document.getElementById('rfRc') as HTMLTextAreaElement).value = '仕入は費用';
     (document.getElementById('rfNx') as HTMLInputElement).value = 'p.36の例題3から';
@@ -306,7 +309,7 @@ describe('Study Dice Tree engine', () => {
     g().refSkip();
     expect(document.getElementById('pop')).toBeNull();
     expect(_state().hx).toBe(_state().xp); // closed → the gain plays on home
-    expect(document.getElementById('hxGain')?.textContent).toMatch(/^\+\d+分の経験値$/);
+    expect(document.getElementById('hxGain')?.textContent).toMatch(/^経験値 \+\d+$/);
   });
 
   it('1問だけ lets the user stop after one answer', () => {
@@ -348,7 +351,9 @@ describe('Study Dice Tree engine', () => {
   it('first-run setup: subjects, a reminder from 「いつ」, then one question', () => {
     closeAnyPop();
     const st = _state();
-    const before = { ob: st.ob, focus: st.focus, rem: st.rem, exam: st.exam };
+    const before = { ob: st.ob, focus: st.focus, rem: st.rem, exam: st.exam, mat: st.mat, sel: { ...st.sel } };
+    st.mat = [];
+    st.sel.m = '';
     st.ob = false;
     st.sess = null;
     st.pm.run = false;
@@ -366,6 +371,9 @@ describe('Study Dice Tree engine', () => {
     const nRem = _state().rem.length;
     g().obNext(3);
     expect(_state().focus.length).toBe(1);
+    // the chosen subject is also a material (and selected), so the first record is not 「未設定」
+    expect(_state().mat.map((m) => m.sub)).toEqual(_state().focus);
+    expect(_state().sel.m).toBe(_state().mat[0].id);
     expect(_state().rem.length).toBe(nRem + 1);
     expect(_state().rem[nRem]).toMatchObject({ tm: '22:30', m: '寝る前に、問題を1問だけ解く。', on: true });
     g().obDone(true);
@@ -635,8 +643,9 @@ describe('Study Dice Tree engine', () => {
   it('next-step card: soft after studying, 「十分」 when enough, and it can be folded for today', () => {
     closeAnyPop();
     const st = _state();
-    const keep = { q: st.q, nx: st.nx, dm: st.dm, hd: st.hd, nudge: st.nudge, wd: st.wd, sess: st.sess, todo: st.todo };
+    const keep = { q: st.q, nx: st.nx, dm: st.dm, hd: st.hd, nudge: st.nudge, wd: st.wd, sess: st.sess, todo: st.todo, mat: st.mat };
     st.todo = [];
+    st.mat = []; // (the first-run setup adds the chosen subjects as materials, which asks 「今日の教材」 first)
     st.q = {};
     delete st.nx;
     st.sess = null;
@@ -718,7 +727,7 @@ describe('Study Dice Tree engine', () => {
     expect(main().querySelector('h1')?.textContent).toBe('ホーム');
     expect(st.pm).toMatchObject({ run: true, ph: 'b' });
     expect(st.hx).toBe(st.xp);
-    expect(document.getElementById('hxGain')?.textContent).toMatch(/^\+\d+分の経験値$/);
+    expect(document.getElementById('hxGain')?.textContent).toMatch(/^経験値 \+\d+$/);
     g().pRes();
     Object.assign(st, { rtOff: keep.rtOff, rfOff: keep.rfOff, pmHome: keep.pmHome });
     st.pm.mode = keep.mode;
@@ -839,5 +848,70 @@ describe('Study Dice Tree engine', () => {
     g().wrapShow();
     g().pbGuide();
     expect(got).toEqual(['5', 'guide']);
+  });
+
+  it('puts the most used tabs first', () => {
+    closeAnyPop();
+    g().go('home');
+    const tabs = [...document.querySelectorAll('#nav button')].map((b) => b.textContent);
+    expect(tabs.slice(0, 5)).toEqual(['ホーム', '問題', '集中', 'サイコロ', '記録']);
+  });
+
+  it('restores a backup only after cleaning it: unsafe ids, prototype keys and wrong types are dropped', () => {
+    closeAnyPop();
+    const keep = JSON.parse(JSON.stringify(_state()));
+    const bad = JSON.parse(
+      '{"xp":5,"logs":[],"q":null,"exam":"\\"><img src=x onerror=alert(1)>","todo":[{"id":"1);alert(1)//","t":"x","done":false,"d":"2026-12-06"},{"id":7,"t":"ok","done":false,"d":"2026-12-06"}],"__proto__":{"hd":"polluted"}}',
+    );
+    restoreState(bad, {});
+    const st = _state();
+    expect(st.todo.map((x) => x.id)).toEqual([7]); // the item with code in its id is gone
+    expect(st.q).toEqual({}); // a wrong type falls back to the default
+    expect(Object.getPrototypeOf(st)).toBe(Object.prototype);
+    expect((st as unknown as { hd?: string }).hd).toBeUndefined();
+    g().go('home');
+    expect(document.querySelector('img[src="x"]')).toBeNull(); // the exam date is escaped in its value attribute
+    restoreState(keep, {});
+  });
+
+  it('moves a finished pomodoro on even when its tab is not open', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = JSON.parse(JSON.stringify(st.pm));
+    g().go('home');
+    Object.assign(st.pm, { run: true, mode: 'p', ph: 'b', st: Date.now() - 300000, end: Date.now() - 1000, act: 0 });
+    dueCheck();
+    expect(st.pm.run).toBe(false);
+    expect(st.pm.ph).toBe('w'); // the break ended: the next focus is ready
+    closeAnyPop();
+    // while a pop is open (unsaved input) it waits
+    Object.assign(st.pm, { run: true, ph: 'b', end: Date.now() - 1000 });
+    const pop = document.createElement('div');
+    pop.id = 'pop';
+    document.body.appendChild(pop);
+    dueCheck();
+    expect(st.pm.run).toBe(true);
+    pop.remove();
+    st.pm = keep;
+  });
+
+  it('does not lose 「おかえりなさい」 when another pop is open on the first launch after a break', () => {
+    closeAnyPop();
+    const st = _state();
+    const keep = { last: st.last, wb: st.wb, rvd: st.rvd, lo: st.lo };
+    st.ob = true;
+    st.last = addDays(appDay(), -6);
+    st.lo = addDays(appDay(), -6);
+    st.wb = '';
+    const pop = document.createElement('div');
+    pop.id = 'pop';
+    document.body.appendChild(pop); // e.g. a reminder that was due
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(st.lo).toBe(addDays(appDay(), -6)); // not moved on yet
+    pop.remove();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(document.getElementById('pop')?.textContent).toContain('おかえりなさい');
+    closeAnyPop();
+    Object.assign(st, keep);
   });
 });

@@ -95,3 +95,46 @@ export function nextLabel(r: ReviewRecord | undefined): string {
   if (!r || r.due === undefined) return '';
   return `次の復習 ${r.due.slice(5).replace('-', '/')}`;
 }
+
+/** Days after the next review day for the one gentle follow-up notice (when the app stays closed). */
+export const REVIEW_NUDGE_DAYS = 3;
+
+export interface ReviewNoticePlan {
+  /** app day YYYY-MM-DD */
+  day: string;
+  /** questions due that day (after the daily cap) */
+  count: number;
+  /** the follow-up notice, not the first one */
+  nudge: boolean;
+}
+
+/**
+ * Which review notices to keep scheduled: the next day that has reviews (today, when today's time has
+ * not passed and some are left), and one follow-up REVIEW_NUDGE_DAYS later in case the app stays closed.
+ * Two at most, so a long break never turns into a stream of notices.
+ */
+export function reviewNoticePlan(
+  records: Record<string, ReviewRecord>,
+  ids: string[],
+  today: string,
+  o: { cap: number; leftToday: number; todayOpen: boolean },
+): ReviewNoticePlan[] {
+  const count = (d: string): number => Math.min(dueCount(records, ids, d), o.cap);
+  let first = '';
+  if (o.todayOpen && Math.min(dueCount(records, ids, today), o.leftToday) > 0) first = today;
+  else {
+    const tomorrow = addDays(today, 1);
+    if (count(tomorrow) > 0) first = tomorrow;
+    else
+      for (const id of ids) {
+        const d = records[id]?.due;
+        if (d && d > tomorrow && (!first || d < first)) first = d;
+      }
+  }
+  if (!first) return [];
+  const later = addDays(first, REVIEW_NUDGE_DAYS);
+  return [
+    { day: first, count: first === today ? Math.min(dueCount(records, ids, today), o.leftToday) : count(first), nudge: false },
+    { day: later, count: count(later), nudge: true },
+  ];
+}
